@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.22)
+project(probe)
+set(CMAKE_CXX_STANDARD 17)
+add_subdirectory(llama)
+add_library(probe SHARED probe.cpp)
+target_link_libraries(probe PRIVATE llama android log)
+target_link_options(probe PRIVATE -Wl,-s)
+
+add_executable(speed EXCLUDE_FROM_ALL speed.cpp)
+target_link_libraries(speed PRIVATE llama android log)
+target_link_options(speed PRIVATE -Wl,-s)
