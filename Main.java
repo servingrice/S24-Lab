@@ -56,7 +56,7 @@ public class Main extends Activity {
         LinearLayout root=box(null,false);root.setBackgroundColor(0xfff2f6f8);
         root.setPadding(dp(14),dp(4),dp(14),dp(7));setContentView(root); getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         LinearLayout header=box(root,true);header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title=label(header,"ローカルAI",15,teal);title.setTypeface(Typeface.DEFAULT_BOLD);weighted(title,1); button(header,"P2P トーク",true,v->startActivity(new Intent(this,Talk.class)));
+        TextView title=label(header,"ローカルAI",15,teal);title.setTypeface(Typeface.DEFAULT_BOLD);weighted(title,1); button(header,"トーク",true,v->startActivity(new Intent(this,Talk.class)));
         notice=button(header,"完了通知",false,v->permission(true));notice.setTextSize(12);
         card=box(root,false);card.setBackground(bg(ink,18));card.setPadding(dp(15),dp(9),dp(15),dp(11));
         card.setOnClickListener(v->{if(lab.state==Lab.IDLE)choose();});

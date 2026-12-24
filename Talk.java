@@ -32,7 +32,7 @@ public class Talk extends Activity {
     boolean running(){return lab.job!=null&&lab.job.key.equals(a.id);}
     void showAI(String key){
         Runnable go=()->{a.select(key);if(key.equals(a.id))conversation(true);else list();};
-        if(a.wire!=null&&!key.equals(a.id))new AlertDialog.Builder(this).setMessage("現在のP2P接続を終了して別のトークのAIを開きますか？")
+        if(a.wire!=null&&!key.equals(a.id))new AlertDialog.Builder(this).setMessage("現在の接続を終了して別のトークのAIを開きますか？")
             .setPositiveButton("開く",(d,i)->go.run()).setNegativeButton("戻る",null).show();
         else go.run();
     }
@@ -83,8 +83,8 @@ public class Talk extends Activity {
         button(head,"AI に戻る",false,v->finish());
         ScrollView s=new ScrollView(this);root.addView(s,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=col();s.addView(items);
         LinearLayout card=col();items.addView(card,-1,-2);pad(card,16,14);card.setBackground(bg(ink,18));
-        strong(label(card,"1 対 1  /  P2P",14,0xff8ae5d2));
-        label(card,"参加する2台を直接つなぎます。メッセージはそれぞれの端末に保存されます。",14,white);
+        strong(label(card,"1 対 1  /  P2P・暗号化中継",14,0xff8ae5d2));
+        label(card,"同じWi-Fiでは直接接続、別のWi-Fiや携帯回線では暗号化中継を使えます。",14,white);
         LinearLayout opts=row(card);
         Button create=button(opts,"新規トーク",true,v->setup(true));weight(create);
         Button join=button(opts,"招待から参加",false,v->setup(false));weight(join);
@@ -110,8 +110,8 @@ public class Talk extends Activity {
         EditText nick=field(form,"表示名",a.name(),24);nick.setSingleLine();
         label(form,host?"Termux サーバーの URL":"相手から受け取った招待コード",14,muted);
         EditText spec=field(form,host?"http://192.168.1.10:8787":"URL#コード",host?a.pref.getString("base",""):"",512);
-        spec.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);spec.setMaxLines(3);
-        label(form,host?"同じ Wi-Fi ではサーバー端末の IP を入力します。":"信頼できる相手のコードだけを使ってください。接続時に相手とIPアドレスを交換します。",13,muted);
+        spec.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);spec.setMaxLines(3);spec.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        label(form,host?"同じWi-FiはサーバーURLのみ。別回線はTermuxで --tunnel を使い、表示された https://ホスト#接続キー を貼り付けます。":"信頼できる相手の招待だけを使用してください。直接接続では相手とIPアドレスを交換します。",13,muted);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(host?"トークを作成":"トークに参加").setView(form)
             .setNegativeButton("戻る",null).setPositiveButton(host?"作成":"参加",null).create();
         dialog.show();dialog.getButton(-1).setOnClickListener(v->{
@@ -120,10 +120,11 @@ public class Talk extends Activity {
             try{
                 String input=spec.getText().toString().trim();
                 String code=host?Wire.invite(input):Wire.verify(input);
+                boolean relay=code.substring(code.indexOf('#')+1).length()==65;
                 String key=a.add(code,host);
-                a.pref.edit().putString("nick",name).putString("base",code.split("#")[0]).apply();
+                a.pref.edit().putString("nick",name).putString("base",relay?"":code.split("#")[0]).apply();
                 dialog.dismiss();open(key);
-            }catch(Exception e){spec.setError(host?"LAN内は http://IP:ポート、外部は https://ホスト:ポート":"招待コードを確認してください");}
+            }catch(Exception e){spec.setError(host?"LANは http://IP:ポート、中継は https://ホスト#接続キー":"招待コードを確認してください");}
         });
     }
     void open(String key){

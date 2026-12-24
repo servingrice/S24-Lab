@@ -27,10 +27,15 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
         if(!(u.getScheme().equals("https")||(local&&u.getScheme().equals("http"))))throw new IOException();
         return u.getScheme()+"://"+u.getRawAuthority();
     }
-    static String invite(String base)throws Exception{return server(base)+"#"+random();}
+    static String invite(String base)throws Exception{
+        if(!base.contains("#"))return server(base)+"#"+random();
+        return verify(base+"."+random());
+    }
     static String verify(String invite)throws Exception{
         String[] a=invite.trim().split("#",-1);
-        if(a.length!=2||!a[1].matches("[a-zA-Z0-9_-]{32}"))throw new IOException();
+        if(a.length!=2)throw new IOException();
+        boolean relay=a[1].matches("[a-zA-Z0-9_-]{32}[.][a-zA-Z0-9_-]{32}");
+        if(relay&&!a[0].startsWith("https://")||!relay&&!a[1].matches("[a-zA-Z0-9_-]{32}"))throw new IOException();
         return server(a[0])+"#"+a[1];
     }
     static byte[] hash(String v)throws Exception{return MessageDigest.getInstance("SHA-256").digest(v.getBytes(UTF_8));}
@@ -45,6 +50,34 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
     final SecretKeySpec key;
     final boolean owner;
     final MessengerApp a;
+    final Relay relay;
+    long lastPeer;
+    void exchange(){
+        if(closed)return;
+        long now=SystemClock.elapsedRealtime();
+        if(live?now-lastPeer>30000:now-started>155000){
+            fail("中継の応答待ちが終了しました。両方で再接続してください");return;
+        }
+        io.execute(()->{
+            try{
+                byte[] response=relay.post(relay.frame());
+                later(()->{
+                    retries=0;
+                    try{
+                        if(response!=null&&relay.accept(response,a::receive)){
+                            lastPeer=SystemClock.elapsedRealtime();
+                            if(!live){live=true;a.connected();}
+                        }
+                    }catch(Exception e){fail("中継データを検証できませんでした");return;}
+                    main.postDelayed(this::exchange,live?700:1250);
+                });
+            }catch(Relay.Denied e){later(()->fail("中継のURL・接続キーとサーバーの起動モードを確認してください"));}
+            catch(Exception e){later(()->{
+                if(++retries>=5)fail("中継に接続できません。HTTPSのURLと回線を確認してください");
+                else main.postDelayed(this::exchange,1500);
+            });}
+        });
+    }
     final java.util.concurrent.ExecutorService io=java.util.concurrent.Executors.newSingleThreadExecutor();
     PeerConnection pc;
     DataChannel dc;
@@ -55,10 +88,13 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
     long started=SystemClock.elapsedRealtime();
     Wire(MessengerApp a,String invite,boolean owner)throws Exception{
         this.a=a;this.owner=owner;
-        base=server(invite.split("#")[0]);id=room(invite);
+        base=server(invite.split("#")[0]);id=room(verify(invite));
+        String suffix=invite.split("#")[1];
+        relay=suffix.length()==65?new Relay(base,id,suffix.substring(0,32),suffix.substring(33),owner):null;
         key=new SecretKeySpec(hash("handshake-v1:"+invite),"AES");
     }
     void start(){
+        if(relay!=null){a.state("暗号化中継 · 相手を待っています");exchange();return;}
         if(factory==null){
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(a.ctx).createInitializationOptions());
             factory=PeerConnectionFactory.builder().createPeerConnectionFactory();
@@ -212,12 +248,13 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
         later(()->a.receive(new String(bytes,UTF_8)));
     }
     boolean send(String json){
+        if(relay!=null)return live&&!closed&&relay.offer(json);
         if(!live||closed||dc==null||dc.bufferedAmount()>524288)return false;
         return dc.send(new DataChannel.Buffer(ByteBuffer.wrap(json.getBytes(UTF_8)),false));
     }
     public void onIceConnectionChange(PeerConnection.IceConnectionState s){
         later(()->{
-            if(s==PeerConnection.IceConnectionState.FAILED){fail("直接接続できません。同じWi-Fiで再試行してください");}
+            if(s==PeerConnection.IceConnectionState.FAILED){fail("直接接続できません。別回線では暗号化中継で新規トークを作成してください");}
             else if(s==PeerConnection.IceConnectionState.DISCONNECTED){
                 a.state("接続が不安定です");
                 main.postDelayed(()->{if(!closed&&pc.iceConnectionState()==s)fail("接続が途切れました");},12000);

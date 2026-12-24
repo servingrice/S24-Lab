@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Local Lab rendezvous service. Python 3.9+ standard library, no chat relay."""
+"""Local Lab rendezvous service. Python 3.9+ standard library, optional authenticated ciphertext relay."""
 import argparse, base64, http.server, re, socket, ssl, struct, threading, time
-from collections import defaultdict
+import secrets, hmac, os, subprocess, shutil
 
 LIMIT = 65536
 TTL = 180
 lock = threading.Lock()
 slots = {}
+frames = {}
 rates = {}
 def allowed(ip, kind, cap):
     now = time.monotonic()
@@ -26,6 +27,9 @@ def clean():
         for key in list(slots):
             if time.monotonic()-slots[key][0]>=TTL: del slots[key]
 
+        for key in list(frames):
+            if time.monotonic()-frames[key][0]>=30: del frames[key]
+
 class Rendezvous(http.server.BaseHTTPRequestHandler):
     server_version="LocalLab/1"
     sys_version=""
@@ -35,7 +39,7 @@ class Rendezvous(http.server.BaseHTTPRequestHandler):
         super().setup()
     def send(self,code,body=b""):
         self.send_response(code)
-        self.send_header("Content-Type","text/plain; charset=utf-8")
+        self.send_header("Content-Type","application/octet-stream" if self.command=="POST" else "text/plain; charset=utf-8")
         self.send_header("Cache-Control","no-store")
         self.send_header("Content-Length",str(len(body)))
         self.end_headers()
@@ -43,6 +47,7 @@ class Rendezvous(http.server.BaseHTTPRequestHandler):
     def dispatch(self,put):
         if not allowed(self.client_address[0],"http",250):return self.send(429)
         if not put and self.path=="/health":return self.send(200,b"Local Lab OK\n")
+        if self.server.access:return self.send(404)
         if not re.fullmatch(r"/v1/[a-f0-9]{64}/[ab]",self.path): return self.send(404)
         if put:
             try: length=int(self.headers.get("Content-Length","-1"))
@@ -59,10 +64,33 @@ class Rendezvous(http.server.BaseHTTPRequestHandler):
                 if time.monotonic()-stamp>=TTL:data=b""
                 code=200 if data else 204
         self.send(code,data)
+    def do_POST(self):
+        if not self.server.access or not re.fullmatch(r"/v2/[a-f0-9]{64}/[ab]",self.path):
+            return self.send(404)
+        if not allowed(self.client_address[0],"relay",600):return self.send(429)
+        if not hmac.compare_digest(self.headers.get("Authorization","").encode("utf8"),
+                                   ("Bearer "+self.server.access).encode("ascii")):
+            return self.send(403)
+        try:length=int(self.headers.get("Content-Length","-1"))
+        except ValueError:return self.send(400)
+        if not 28<=length<=24832:return self.send(413)
+        data=self.rfile.read(length)
+        if len(data)!=length:return self.send(400)
+        other=self.path[:-1]+("b" if self.path.endswith("a") else "a")
+        with lock:
+            now=time.monotonic()
+            if self.path not in frames and len(frames)>=512:code,result=503,b""
+            else:
+                frames[self.path]=(now,data)
+                stamp,result=frames.get(other,(0,b""))
+                if now-stamp>=30:result=b""
+                code=200 if result else 204
+        self.send(code,result)
     def do_GET(self):self.dispatch(False)
     def do_PUT(self):self.dispatch(True)
 
 class Server(http.server.ThreadingHTTPServer):
+    access=None
     request_queue_size=32
     max_threads=threading.BoundedSemaphore(48)
     def process_request(self,request,client):
@@ -90,19 +118,61 @@ def udp_loop(sock):
             if msg and allowed(peer[0],"udp",120):sock.sendto(msg,peer)
         except OSError:continue
 
+def tunnel_url(line):
+    match=re.search(r"https://[a-z0-9-]+[.]trycloudflare[.]com(?=[ /|\r\n]|$)",line)
+    return match.group() if match else None
+
+def tunnel_output(child,access,httpd):
+    for line in child.stdout:
+        url=tunnel_url(line)
+        if url:print("\n新規トークに貼り付ける文字列\n"+url+"#"+access+"\n",flush=True)
+        elif "ERR" in line:print(line.rstrip(),flush=True)
+    print("トンネルが終了しました。回線と cloudflared の設定を確認してください。",flush=True)
+    httpd.shutdown()
+
 if __name__=="__main__":
     p=argparse.ArgumentParser()
-    p.add_argument("--bind",default="0.0.0.0")
+    p.add_argument("--bind")
+    p.add_argument("--internet",action="store_true",help="HTTPS tunnel mode on loopback, no UDP")
     p.add_argument("--port",type=int,default=8787)
     p.add_argument("--cert");p.add_argument("--key")
+    p.add_argument("--tunnel",action="store_true",help="start a temporary Cloudflare Quick Tunnel for testing")
     args=p.parse_args()
+    if args.tunnel:
+        args.internet=True
+        if not shutil.which("cloudflared"):p.error("pkg install cloudflared")
+        if args.cert:p.error("Use --tunnel without --cert")
     if bool(args.cert)!=bool(args.key):p.error("Supply both --cert and --key")
+    if args.internet and args.bind not in (None,"127.0.0.1"):p.error("Use a local HTTPS tunnel to 127.0.0.1")
+    args.bind=args.bind or ("127.0.0.1" if args.internet else "0.0.0.0")
     addr=(args.bind,args.port)
     httpd=Server(addr,Rendezvous)
     if args.cert:
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(args.cert,args.key)
         httpd.socket=ctx.wrap_socket(httpd.socket,server_side=True)
+    if args.internet:
+        httpd.access=os.environ.get("LAB_ACCESS") or secrets.token_urlsafe(24)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32}",httpd.access):p.error("Invalid LAB_ACCESS")
+        child=None
+        if args.tunnel:
+            print("一時HTTPSトンネルを準備中… 終了は Ctrl+C",flush=True)
+            child=subprocess.Popen(["cloudflared","tunnel","--url","http://127.0.0.1:"+str(httpd.server_port)],
+                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace",
+                env={k:v for k,v in os.environ.items() if k!="LAB_ACCESS"})
+            threading.Thread(target=tunnel_output,args=(child,httpd.access,httpd),daemon=True).start()
+        else:
+            print("Local Lab relay | 127.0.0.1:"+str(httpd.server_port)+" | 接続キー: "+httpd.access,flush=True)
+            print("新規トークに https://トンネルのホスト名#接続キー を入力してください。",flush=True)
+        try:httpd.serve_forever()
+        except KeyboardInterrupt:pass
+        finally:
+            httpd.server_close()
+            if child and child.poll() is None:
+                child.terminate()
+                try:child.wait(timeout=5)
+                except subprocess.TimeoutExpired:child.kill();child.wait()
+        raise SystemExit
     sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
     sock.bind(addr)
     threading.Thread(target=udp_loop,args=(sock,),daemon=True).start()

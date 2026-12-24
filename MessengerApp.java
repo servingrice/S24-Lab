@@ -26,7 +26,7 @@ final class MessengerApp {
     String visible="",aiVisible="";
     MessengerApp(Context c){
         ctx=c;nm=c.getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("peer","P2P 接続",NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("peer","トーク接続",NotificationManager.IMPORTANCE_LOW));
         nm.createNotificationChannel(new NotificationChannel("inbox","新着メッセージ",NotificationManager.IMPORTANCE_DEFAULT));
         pref=c.getSharedPreferences("peer",Context.MODE_PRIVATE);
         db=c.openOrCreateDatabase("talks.db",Context.MODE_PRIVATE,null);
@@ -80,7 +80,7 @@ final class MessengerApp {
     }
     void connected(){
         transmit("name","",name());
-        state("P2P 接続中");
+        state(wire.relay!=null?"暗号化中継 · 接続中":"P2P 接続中");
     }
     boolean send(String text){
         if(!live()||text.trim().isEmpty()||text.length()>2000)return false;

@@ -1,6 +1,11 @@
 import http.client, threading, unittest
 import signal_server as srv
 class Tests(unittest.TestCase):
+    def test_tunnel(self):
+        url="https://local-test-12.trycloudflare.com"
+        self.assertEqual(srv.tunnel_url("INF |  "+url+"  |"),url)
+        self.assertIsNone(srv.tunnel_url(url+".invalid/"))
+        self.assertIsNone(srv.tunnel_url("http://foo.trycloudflare.com"))
     def test_stun(self):
         request=bytes.fromhex("000100002112a442")+b"123456789012"
         answer=srv.binding(request,("192.168.1.5",8787))
