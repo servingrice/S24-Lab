@@ -111,7 +111,7 @@ public class Talk extends Activity {
         label(form,host?"Termux サーバーの URL":"相手から受け取った招待コード",14,muted);
         EditText spec=field(form,host?"http://192.168.1.10:8787":"URL#コード",host?a.pref.getString("base",""):"",512);
         spec.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);spec.setMaxLines(3);spec.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        label(form,host?"同じWi-FiはサーバーURLのみ。別回線はTermuxで --tunnel を使い、表示された https://ホスト#接続キー を貼り付けます。":"信頼できる相手の招待だけを使用してください。直接接続では相手とIPアドレスを交換します。",13,muted);
+        label(form,host?"同じWi-FiはURL、別回線は --auto で表示される LAB42- から始まる文字列。自動検索にntfy.shを使います。":"信頼できる相手の招待だけを使用してください。LAB42はntfy.shで中継先を検索します。直接接続では相手とIPアドレスを交換します。",13,muted);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(host?"トークを作成":"トークに参加").setView(form)
             .setNegativeButton("戻る",null).setPositiveButton(host?"作成":"参加",null).create();
         dialog.show();dialog.getButton(-1).setOnClickListener(v->{
@@ -120,11 +120,11 @@ public class Talk extends Activity {
             try{
                 String input=spec.getText().toString().trim();
                 String code=host?Wire.invite(input):Wire.verify(input);
-                boolean relay=code.substring(code.indexOf('#')+1).length()==65;
+                boolean relay=code.startsWith("LAB42-")||code.substring(code.indexOf('#')+1).length()==65;
                 String key=a.add(code,host);
                 a.pref.edit().putString("nick",name).putString("base",relay?"":code.split("#")[0]).apply();
                 dialog.dismiss();open(key);
-            }catch(Exception e){spec.setError(host?"LANは http://IP:ポート、中継は https://ホスト#接続キー":"招待コードを確認してください");}
+            }catch(Exception e){spec.setError(host?"URLまたはLAB42から始まるサーバー設定を確認してください":"招待コードを確認してください");}
         });
     }
     void open(String key){
@@ -138,9 +138,27 @@ public class Talk extends Activity {
         PersistableBundle extra=new PersistableBundle();extra.putBoolean("android.content.extra.IS_SENSITIVE",true);clip.getDescription().setExtras(extra);
         getSystemService(android.content.ClipboardManager.class).setPrimaryClip(clip);note("招待コードをコピーしました。相手1人だけに渡してください。");
     }
+    void migrate(){
+        LinearLayout form=col();pad(form,20,10);
+        label(form,"両方の端末で同じサーバー設定を1回入力します。履歴は残ります。以降はntfy.shで暗号化された中継先を検索します。",14,muted);
+        EditText config=field(form,"LAB42-…","",80);
+        config.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        config.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        AlertDialog dlg=new AlertDialog.Builder(this).setTitle("中継先の自動検索").setView(form)
+            .setNegativeButton("戻る",null).setPositiveButton("保存して接続",null).create();
+        dlg.show();dlg.getButton(-1).setOnClickListener(v->{
+            try{a.upgradeRelay(config.getText().toString().trim());dlg.dismiss();}
+            catch(Exception ex){config.setError("TermuxのLAB42設定を確認してください");}
+        });
+    }
     void menu(){
-        String[] options=a.owner?new String[]{"招待コードを表示","この端末からトークを削除"}:new String[]{"この端末からトークを削除"};
+        ArrayList<String> choices=new ArrayList<>();
+        if(a.owner)choices.add("招待コードを表示");
+        if(a.isRelay())choices.add("中継先の自動検索");
+        choices.add("この端末からトークを削除");
+        String[] options=choices.toArray(new String[0]);
         new AlertDialog.Builder(this).setTitle(a.peer).setItems(options,(d,i)->{
+            if(options[i].equals("中継先の自動検索")){migrate();return;}
             if(a.owner&&i==0){new AlertDialog.Builder(this).setTitle("招待コード").setMessage(a.code)
                 .setPositiveButton("コピー",(b,k)->copyInvite()).setNegativeButton("閉じる",null).show();return;}
             new AlertDialog.Builder(this).setTitle("このトークを削除しますか？").setMessage("この端末の本人・AI両方の履歴と招待コードが消えます。相手の履歴は残ります。")

@@ -1,4 +1,4 @@
-# Local Lab 4.1
+# Local Lab 4.2
 
 Android 11 以降の arm64-v8a・x86_64 向け検証用APKです。AIモデルを登録しなくてもトークを利用できます。1対1のテキスト専用で、1通2,000文字まで、同時接続は1人です。
 
@@ -10,9 +10,32 @@ Android 11 以降の arm64-v8a・x86_64 向け検証用APKです。AIモデル�
 4. 返信時には自分の過去の発言と入力の類似度などから最大4例を選び、推定した特徴、同じ相手とのAI履歴最大4往復と一緒に端末内モデルに渡します。モデルの重みは変更しません。過去の文がそのまま出たり事実と異なることがあります。本人の意思や約束を示すものではありません。
 5. AIへの入力は400文字まで、返信は最大64トークンです。通知を許可すると生成後に通知からAI画面に戻れます。AI履歴は本人に送られず学習対象にもなりません。「AI履歴を消去」はその相手のAI会話のみを消します。「本人」→「設定」で部屋を削除すると両方の履歴が消えます。
 
-## 別のWi-Fiやモバイル回線で始める
+## v4.2 中継を再起動しても同じトークを使う
 
-1. 両端に Local-Lab-v4.1.apk をインストールします。片方の端末に [Termux](https://github.com/termux/termux-app#installation) を用意し、新版 signal_server.py を内部ストレージの Download 直下に保存します。旧サーバーが同じポートを使用中なら先に Ctrl+C で終了します。
+両方の端末を Local-Lab-v4.2.apk に更新します。サーバー端末の Download に新版 signal_server.py を保存し、Termuxで以下を実行します。以前のサーバーとは異なるポートを使えます。
+
+```sh
+pkg update
+pkg install python cloudflared libexpat python-cryptography
+termux-setup-storage
+mkdir -p ~/local-lab
+cp ~/storage/downloads/signal_server.py ~/local-lab/relay42.py
+python ~/local-lab/relay42.py --auto --port 8789
+```
+
+起動時に cffi のエラーが出た場合は、Termuxで `pkg install python-pip clang libffi pkg-config libexpat`、`python -m pip install cffi` を実行します。
+
+- **初めて使う場合** は「自動検索の登録完了」の下に出る LAB42- から始まる設定を、作成者だけが「トーク」→「新規トーク」に貼り付けます。相手にはアプリの「招待をコピー」で取得したトーク専用の招待を渡します。相手は「招待から参加」に入力します。
+- **v4.1の中継トークを残す場合** は両方の端末で同じ既存トークを開き、「本人」→「設定」→「中継先の自動検索」へ同じ LAB42- 設定を一度だけ貼り付けて「保存して接続」を押します。部屋ごとに行ってください。トーク履歴とAI履歴を保持します。LAN直接接続のトークにはこの項目はありません。
+- **次回起動時** は同じTermuxで `python ~/local-lab/relay42.py --auto --port 8789` を実行します。短い停止中はアプリが再試行します。時間切れや端末再起動後は両方で既存のトークを開き、必要なら「再接続」を押してください。停止中の配信はありません。配信未確認のメッセージは相手に届いたか確認してください。
+- **固定IDの保管** はTermuxのホームの `~/.local-lab/relay-8789.key` です。このファイルを削除したりポートを変えたりすると別の設定になります。機種変更時には安全に移行してください。秘密ファイル、設定文字列、招待は公開しないでください。
+
+この方式ではCloudflare Quick Tunnelの接続先と一時キーをAES-GCMで暗号化し、起動時と1時間ごとにntfy.shへ登録します。アプリは接続時と障害時に取得します。ntfy.shには招待、固定キー、トーク本文を送信しません。サービス側にはアクセス時刻、IP、同じサーバーを示すトピックが見えます。ntfy.shやCloudflareが停止・制限されている場合は利用できません。接続直後にDNSの反映を待つ場合があります。ntfy.shを利用したくない場合は下記の従来方式を使えます。
+
+
+## 従来方式で別回線を利用する場合（--tunnel・自動検索なし）
+
+1. 両端に Local-Lab-v4.2.apk をインストールします。片方の端末に [Termux](https://github.com/termux/termux-app#installation) を用意し、新版 signal_server.py を内部ストレージの Download 直下に保存します。旧サーバーが同じポートを使用中なら先に Ctrl+C で終了します。
 2. Termux で以下を実行します。ストレージの許可は初回のみ必要です。最後の行で外部から到達できる一時的な中継サービスが起動します。
 
 ```sh
@@ -29,16 +52,16 @@ python ~/signal_server.py --tunnel
 
 ### 中継の仕組みと制約
 
-- [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) と [Termux版cloudflared](https://github.com/termux/termux-packages/tree/master/packages/cloudflared) を使う検証用です。ポート開放は不要です。外部サービスを利用するのはこの起動方法です。URLや接続キーが変わった場合は新規トークを作り、再招待してください。旧トークと学習内容は別に残ります。
+- [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) と [Termux版cloudflared](https://github.com/termux/termux-packages/tree/master/packages/cloudflared) を使う検証用です。ポート開放は不要です。--tunnel のURLや接続キーが変わった場合は再招待が必要です。既存の履歴を残すには、上記の --auto へ移行してください。
 - 同一LANの従来の部屋は直接通信のままです。中継用の新しい部屋ではWebRTCを使わず、HTTPSで暗号文を交換します。双方がオンラインの間だけ利用できます。接続中は約0.7秒間隔で通信し、電池とデータを消費します。バックグラウンドの制限で切断される場合があります。
-- サーバーは127.0.0.1で待ち受け、接続キーを確認し、各方向の最新の暗号文だけをメモリに約30秒保持します。メッセージと表示名は招待ごとの鍵で端末内でAES-GCM暗号化します。中継先とトンネル事業者には接続キー、通信の時刻や量、IP等が見える可能性があります。アプリの招待には本文の復号に使う秘密も含まれます。共有先には注意し、漏れたらサーバーを止めて新規作成してください。独立したセキュリティ監査を受けていない試作版です。
+- サーバーは127.0.0.1で待ち受け、接続キーを確認し、各方向の最新の暗号文だけをメモリに約30秒保持します。メッセージと表示名は招待ごとの鍵で端末内でAES-GCM暗号化します。中継先とトンネル事業者には接続キー、通信の時刻や量、IP等が見える可能性があります。アプリの招待には本文の復号に使う秘密も含まれます。共有先には注意し、漏れたらサーバーを止め、別ポートで固定IDを作り直して新しいトークを作成してください。独立したセキュリティ監査を受けていない試作版です。
 - 固定URLで再利用するには、管理するHTTPSリバースプロキシを127.0.0.1:8787に接続し、`python ~/signal_server.py --internet` を起動します。AuthorizationヘッダーとPOSTを転送し、認証情報を記録しないでください。毎回同じ接続キーを使う場合は機密の環境変数 LAB_ACCESS にランダムな32文字のURL-safe Base64値を指定します。未指定時は毎回新しく発行します。固定URLと同じ接続キーなら既存の中継トークを再接続できます。
 - 開発テストは JDK 17 以上の JAVA_HOME と OpenSSL を用意して `python test_relay.py` を実行します。必要に応じて環境変数 OPENSSL に実行ファイルのパスを指定します。テスト用証明書は一時領域内でのみ使用します。
 
 
 ## 同じWi-Fiで始める
 
-1. 2台とも Local-Lab-v4.1.apk をインストールします。旧版と同じ署名なので上書きできます。ホームでのAI会話はメモリ内だけのため、更新前に必要な内容を控えてください。
+1. 2台とも Local-Lab-v4.2.apk をインストールします。旧版と同じ署名なので上書きできます。ホームでのAI会話はメモリ内だけのため、更新前に必要な内容を控えてください。
 2. どちらか1台に Termux と signal_server.py を用意し、端末の内部ストレージの Download 直下にファイルを置きます。[Termux公式](https://github.com/termux/termux-app#installation)
 3. Termux で次のコマンドを1行ずつ実行します。ストレージへのアクセスを求められたら、ファイルをコピーするために許可します。Python 導入済みの場合は最初の2行を省略できます。
 
@@ -74,6 +97,8 @@ Windows の PowerShell 7 と Android Studio の JBR、Android SDK 36、Build Too
 ./buildX.ps1
 ./p2p.ps1
 python test_signal.py
+javac -encoding UTF-8 -d unit Relay.java Discovery.java DiscoveryTest.java
+java -ea -cp unit jp.local.probe.DiscoveryTest
 ```
 
 llama.cpp b8850、io.github.webrtc-sdk:android:150.7871.10 を使用。新規ビルドのテスト鍵は配布版と異なります。開発用署名を一般配布に使わないでください。

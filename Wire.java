@@ -28,10 +28,12 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
         return u.getScheme()+"://"+u.getRawAuthority();
     }
     static String invite(String base)throws Exception{
+        if(base.startsWith("LAB42-"))return verify(base+"."+random());
         if(!base.contains("#"))return server(base)+"#"+random();
         return verify(base+"."+random());
     }
     static String verify(String invite)throws Exception{
+        if(invite.matches("LAB42-[a-zA-Z0-9_-]{32}[.][a-zA-Z0-9_-]{32}"))return invite;
         String[] a=invite.trim().split("#",-1);
         if(a.length!=2)throw new IOException();
         boolean relay=a[1].matches("[a-zA-Z0-9_-]{32}[.][a-zA-Z0-9_-]{32}");
@@ -50,7 +52,29 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
     final SecretKeySpec key;
     final boolean owner;
     final MessengerApp a;
-    final Relay relay;
+    Relay relay;
+    final Discovery discovery;
+    void resolve(){
+        if(closed)return;
+        if(SystemClock.elapsedRealtime()-started>155000){fail("自動検索が時間切れです。サーバー起動後に再接続してください");return;}
+        live=false;
+        a.state("中継先を自動検索中…");
+        io.execute(()->{
+            try{
+                Relay route=discovery.resolve(relay);
+                later(()->{
+                    relay=route;
+                    a.state("暗号化中継 · 相手を待っています");
+                    exchange();
+                });
+            }catch(Exception e){later(()->main.postDelayed(this::resolve,6000));}
+        });
+    }
+    void retryRelay(){
+        if(live){started=SystemClock.elapsedRealtime();live=false;}
+        a.state("中継の再起動を待っています…");
+        main.postDelayed(this::resolve,4500);
+    }
     long lastPeer;
     void exchange(){
         if(closed)return;
@@ -71,8 +95,9 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
                     }catch(Exception e){fail("中継データを検証できませんでした");return;}
                     main.postDelayed(this::exchange,live?700:1250);
                 });
-            }catch(Relay.Denied e){later(()->fail("中継のURL・接続キーとサーバーの起動モードを確認してください"));}
+            }catch(Relay.Denied e){if(discovery!=null){later(this::retryRelay);return;}later(()->fail("中継のURL・接続キーとサーバーの起動モードを確認してください"));}
             catch(Exception e){later(()->{
+                if(discovery!=null){retryRelay();return;}
                 if(++retries>=5)fail("中継に接続できません。HTTPSのURLと回線を確認してください");
                 else main.postDelayed(this::exchange,1500);
             });}
@@ -88,12 +113,17 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
     long started=SystemClock.elapsedRealtime();
     Wire(MessengerApp a,String invite,boolean owner)throws Exception{
         this.a=a;this.owner=owner;
-        base=server(invite.split("#")[0]);id=room(verify(invite));
+        id=room(verify(invite));
+        if(invite.startsWith("LAB42-")){
+            discovery=new Discovery(invite,id,owner);base="";key=null;return;
+        }
+        discovery=null;base=server(invite.split("#")[0]);
         String suffix=invite.split("#")[1];
         relay=suffix.length()==65?new Relay(base,id,suffix.substring(0,32),suffix.substring(33),owner):null;
         key=new SecretKeySpec(hash("handshake-v1:"+invite),"AES");
     }
     void start(){
+        if(discovery!=null){resolve();return;}
         if(relay!=null){a.state("暗号化中継 · 相手を待っています");exchange();return;}
         if(factory==null){
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(a.ctx).createInitializationOptions());

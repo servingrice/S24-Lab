@@ -2,6 +2,46 @@
 """Local Lab rendezvous service. Python 3.9+ standard library, optional authenticated ciphertext relay."""
 import argparse, base64, http.server, re, socket, ssl, struct, threading, time
 import secrets, hmac, os, subprocess, shutil
+import hashlib, urllib.request
+from pathlib import Path
+
+def identity(port,home=None):
+    directory=(home or Path.home())/".local-lab"
+    directory.mkdir(mode=0o700,exist_ok=True)
+    path=directory/("relay-%d.key"%port)
+    try:
+        with os.fdopen(os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as out:
+            out.write(secrets.token_urlsafe(24))
+    except FileExistsError:
+        pass
+    seed=path.read_text().strip()
+    if not re.fullmatch("[A-Za-z0-9_-]{32}",seed):raise ValueError("Invalid relay identity; restore "+str(path))
+    return seed
+
+def announcement(seed,url,access):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    def derive(label):return hashlib.sha256(("lab42/"+label+"/"+seed).encode()).digest()
+    topic="lab42-"+derive("topic").hex()[:40]
+    nonce=secrets.token_bytes(12)
+    plain=("%d %s %s"%(time.time_ns()//1000000,url,access)).encode()
+    enc=AESGCM(derive("record")).encrypt(nonce,plain,topic.encode())
+    return topic,base64.urlsafe_b64encode(nonce+enc)
+
+def advertise(seed,url,access):
+    backoff=10
+    while True:
+        try:
+            topic,body=announcement(seed,url,access)
+            req=urllib.request.Request("https://ntfy.sh/"+topic,data=body,headers={"Content-Type":"text/plain"})
+            with urllib.request.urlopen(req,timeout=12) as resp:
+                if resp.status!=200:raise OSError("status")
+            print("自動検索の登録完了。新規作成・旧トークの移行用（秘密）\nLAB42-"+seed,flush=True)
+            backoff=10
+            time.sleep(3600)
+        except Exception as exc:
+            print("自動検索の登録を再試行します",type(exc).__name__,getattr(exc,"code",""),flush=True)
+            time.sleep(backoff)
+            backoff=min(backoff*2,300)
 
 LIMIT = 65536
 TTL = 180
@@ -122,10 +162,15 @@ def tunnel_url(line):
     match=re.search(r"https://[a-z0-9-]+[.]trycloudflare[.]com(?=[ /|\r\n]|$)",line)
     return match.group() if match else None
 
-def tunnel_output(child,access,httpd):
+def tunnel_output(child,access,httpd,seed=None):
+    advertised=False
     for line in child.stdout:
         url=tunnel_url(line)
-        if url:print("\n新規トークに貼り付ける文字列\n"+url+"#"+access+"\n",flush=True)
+        if url and seed:
+            if not advertised:
+                advertised=True
+                threading.Thread(target=advertise,args=(seed,url,access),daemon=True).start()
+        elif url:print("\n新規トークに貼り付ける文字列\n"+url+"#"+access+"\n",flush=True)
         elif "ERR" in line:print(line.rstrip(),flush=True)
     print("トンネルが終了しました。回線と cloudflared の設定を確認してください。",flush=True)
     httpd.shutdown()
@@ -137,7 +182,15 @@ if __name__=="__main__":
     p.add_argument("--port",type=int,default=8787)
     p.add_argument("--cert");p.add_argument("--key")
     p.add_argument("--tunnel",action="store_true",help="start a temporary Cloudflare Quick Tunnel for testing")
+    p.add_argument("--auto",action="store_true",help="Quick Tunnel with encrypted endpoint discovery via ntfy.sh")
     args=p.parse_args()
+    seed=None
+    if args.auto:
+        try:from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        except ImportError:p.error("pkg install python-cryptography; python -m pip install cffi")
+        if not 1<=args.port<=65535:p.error("Use a fixed port")
+        args.tunnel=True
+        seed=identity(args.port)
     if args.tunnel:
         args.internet=True
         if not shutil.which("cloudflared"):p.error("pkg install cloudflared")
@@ -152,7 +205,7 @@ if __name__=="__main__":
         ctx.load_cert_chain(args.cert,args.key)
         httpd.socket=ctx.wrap_socket(httpd.socket,server_side=True)
     if args.internet:
-        httpd.access=os.environ.get("LAB_ACCESS") or secrets.token_urlsafe(24)
+        httpd.access=secrets.token_urlsafe(24) if seed else (os.environ.get("LAB_ACCESS") or secrets.token_urlsafe(24))
         if not re.fullmatch(r"[A-Za-z0-9_-]{32}",httpd.access):p.error("Invalid LAB_ACCESS")
         child=None
         if args.tunnel:
@@ -160,7 +213,7 @@ if __name__=="__main__":
             child=subprocess.Popen(["cloudflared","tunnel","--url","http://127.0.0.1:"+str(httpd.server_port)],
                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace",
                 env={k:v for k,v in os.environ.items() if k!="LAB_ACCESS"})
-            threading.Thread(target=tunnel_output,args=(child,httpd.access,httpd),daemon=True).start()
+            threading.Thread(target=tunnel_output,args=(child,httpd.access,httpd,seed),daemon=True).start()
         else:
             print("Local Lab relay | 127.0.0.1:"+str(httpd.server_port)+" | 接続キー: "+httpd.access,flush=True)
             print("新規トークに https://トンネルのホスト名#接続キー を入力してください。",flush=True)

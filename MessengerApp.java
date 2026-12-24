@@ -38,9 +38,23 @@ final class MessengerApp {
     void state(String s){status=s;publish();}
     String name(){return pref.getString("nick","ゲスト");}
     String add(String invite,boolean host)throws Exception{
+        try(Cursor c=db.rawQuery("SELECT id FROM rooms WHERE code=?",new String[]{invite})){
+            if(c.moveToFirst())return c.getString(0);
+        }
         String key=Wire.room(invite);
         db.execSQL("INSERT OR IGNORE INTO rooms(id,code,owner,name,stamp) VALUES(?,?,?,?,?)",new Object[]{key,invite,host?1:0,"トーク "+key.substring(0,6),System.currentTimeMillis()});
         return key;
+    }
+    boolean isRelay(){return code.startsWith("LAB42-")||code.substring(code.indexOf('#')+1).length()==65;}
+    void upgradeRelay(String config)throws Exception{
+        if(!isRelay()||!config.matches("LAB42-[a-zA-Z0-9_-]{32}"))throw new IllegalArgumentException();
+        String next=Wire.verify(config+"."+code.substring(code.length()-32));
+        try(Cursor c=db.rawQuery("SELECT id FROM rooms WHERE code=? AND id<>?",new String[]{next,id})){
+            if(c.moveToFirst())throw new IllegalArgumentException();
+        }
+        disconnect("中継先を更新しました");
+        db.execSQL("UPDATE rooms SET code=? WHERE id=?",new Object[]{next,id});
+        code=next;rev++;open(true);
     }
     void select(String key){
         if(key.equals(id))return;
