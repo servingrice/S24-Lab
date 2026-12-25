@@ -45,6 +45,7 @@ final class MessengerApp {
         db.execSQL("INSERT OR IGNORE INTO rooms(id,code,owner,name,stamp) VALUES(?,?,?,?,?)",new Object[]{key,invite,host?1:0,"トーク "+key.substring(0,6),System.currentTimeMillis()});
         return key;
     }
+    boolean imported(){return id.startsWith("line-");}
     boolean isRelay(){return code.startsWith("LAB42-")||code.substring(code.indexOf('#')+1).length()==65;}
     void upgradeRelay(String config)throws Exception{
         if(!isRelay()||!config.matches("LAB42-[a-zA-Z0-9_-]{32}"))throw new IllegalArgumentException();
@@ -82,7 +83,7 @@ final class MessengerApp {
         if(wire!=null){wire.close();wire=null;} open(false);
     }
     void open(boolean service){
-        if(wire!=null||id.isEmpty())return;
+        if(imported()||wire!=null||id.isEmpty())return;
         try{
             wire=new Wire(this,code,owner);
             if(service)ctx.startForegroundService(new Intent(ctx,PeerService.class));
@@ -100,7 +101,7 @@ final class MessengerApp {
         state("P2P 接続中");wire.retryDirect();
     }
     boolean send(String text){
-        if(id.isEmpty()||text.trim().isEmpty()||text.length()>2000)return false;
+        if(imported()||id.isEmpty()||text.trim().isEmpty()||text.length()>2000)return false;
         String mid=UUID.randomUUID().toString();
         if(!save(mid,text,true))return false;
         if(wire==null)open(true);
@@ -129,7 +130,7 @@ final class MessengerApp {
         return ids;
     }
     void viewed(String room,List<String> ids){
-        if(ids.isEmpty()||!room.equals(id))return;
+        if(imported()||ids.isEmpty()||!room.equals(id))return;
         db.beginTransaction();
         try{
             for(String mid:ids)db.execSQL("UPDATE msgs SET delivered=7 WHERE room=? AND mine=0 AND mid=? AND delivered=6",new Object[]{room,mid});

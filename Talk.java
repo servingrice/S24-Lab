@@ -22,6 +22,11 @@ public class Talk extends Activity {
     ListView feed;
     boolean room,visible,ai,prepareStart;
     Lab lab;
+    LineImport importer;
+    protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==LineImport.PICK&&result==RESULT_OK&&data!=null)importer.read(data.getData());
+    }
     final int purple=0xff6241aa,pale=0xffefeaff;
     final Map<String,String> drafts=new HashMap<>();
     String draftKey;
@@ -59,7 +64,7 @@ public class Talk extends Activity {
     }
     void note(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     public void onCreate(Bundle b){
-        super.onCreate(b);lab=(Lab)getApplication();a=MessengerApp.get(this);
+        super.onCreate(b);lab=(Lab)getApplication();a=MessengerApp.get(this);importer=new LineImport(this);
         root=col();root.setBackgroundColor(0xfff3f7f9);pad(root,13,7);setContentView(root);
         getWindow().setStatusBarColor(0xfff3f7f9);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         String key=b==null?getIntent().getStringExtra("open"):b.getString("room");
@@ -88,19 +93,23 @@ public class Talk extends Activity {
         LinearLayout opts=row(card);
         Button create=button(opts,"新規トーク",true,v->setup(true));weight(create);
         Button join=button(opts,"招待から参加",false,v->setup(false));weight(join);
+        LinearLayout lineCard=col();items.addView(lineCard,-1,-2);pad(lineCard,13,9);lineCard.setBackground(bg(pale,16));
+        LinearLayout importRow=row(lineCard);
+        Button load=button(importRow,"LINEのトーク履歴を読み込む",true,v->importer.choose());weight(load);load.setBackground(bg(purple,14));
+        label(lineCard,".txt から端末内AIを作成  ·  本人への送信なし",13,purple);
         label(items,"",5,ink);strong(label(items,"最近のトーク",15,muted));
         try(Cursor q=a.db.rawQuery("SELECT id,name,owner,unread,(SELECT body FROM msgs WHERE room=rooms.id ORDER BY stamp DESC,rowid DESC LIMIT 1) FROM rooms ORDER BY stamp DESC",null)){
             if(q.getCount()==0)label(items,"まだトークがありません。招待コードは相手1人だけに渡してください。",15,muted);
             while(q.moveToNext()){
-                String key=q.getString(0);boolean active=key.equals(a.id)&&a.wire!=null;
+                String key=q.getString(0);boolean local=key.startsWith("line-");boolean active=key.equals(a.id)&&a.wire!=null;
                 LinearLayout line=row(items);line.setBackground(bg(white,15));pad(line,12,9);
                 TextView av=label(line,q.getString(1).substring(0,q.getString(1).offsetByCodePoints(0,1)),18,teal);av.setGravity(Gravity.CENTER);av.setBackground(bg(light,24));av.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));
                 LinearLayout body=col();line.addView(body);weight(body);pad(body,12,0);
                 TextView title=label(body,q.getString(1),17,ink);title.setSingleLine();strong(title);
-                TextView sub=label(body,q.isNull(4)?(q.getInt(2)==1?"招待側":"参加側"):q.getString(4),13,muted);sub.setSingleLine();sub.setEllipsize(TextUtils.TruncateAt.END);
+                TextView sub=label(body,local?"LINE履歴  ·  端末内AI":q.isNull(4)?(q.getInt(2)==1?"招待側":"参加側"):q.getString(4),13,muted);sub.setSingleLine();sub.setEllipsize(TextUtils.TruncateAt.END);
                 if(q.getInt(3)>0)strong(label(line,""+q.getInt(3)+" 件",14,teal));
-                else label(line,active?(a.live()?"接続中":"待機中"):"開く",13,teal);
-                button(line,"AI",false,v->showAI(key)).setBackground(bg(pale,14));line.setOnClickListener(v->open(key));label(items,"",2,ink);
+                else if(!local)label(line,active?(a.live()?"接続中":"待機中"):"開く",13,teal);
+                button(line,"AI",false,v->showAI(key)).setBackground(bg(pale,14));line.setOnClickListener(v->{if(local)showAI(key);else open(key);});label(items,"",2,ink);
             }
         }
         label(items,"暗号化中継は相手が不在でも7日間保管。P2Pは次回の直接接続時に送信します。",13,muted);
@@ -128,6 +137,7 @@ public class Talk extends Activity {
         });
     }
     void open(String key){
+        if(key.startsWith("line-")){showAI(key);return;}
         Runnable go=()->{a.select(key);if(!a.id.equals(key)){list();return;}conversation(false);if(a.wire==null)a.open(true);};
         if(a.wire!=null&&!a.id.equals(key))new AlertDialog.Builder(this).setMessage("現在の相手と切断して切り替えますか？")
             .setPositiveButton("切り替え",(d,i)->go.run()).setNegativeButton("戻る",null).show();
@@ -161,7 +171,7 @@ public class Talk extends Activity {
             if(options[i].equals("中継先の自動検索")){migrate();return;}
             if(a.owner&&i==0){new AlertDialog.Builder(this).setTitle("招待コード").setMessage(a.code)
                 .setPositiveButton("コピー",(b,k)->copyInvite()).setNegativeButton("閉じる",null).show();return;}
-            new AlertDialog.Builder(this).setTitle("このトークを削除しますか？").setMessage("この端末の履歴・送信待ち・招待が消えます。中継に預けたメッセージは削除後も届く場合があります。")
+            new AlertDialog.Builder(this).setTitle("このトークを削除しますか？").setMessage(a.imported()?"取り込んだ履歴・学習内容・AIの会話と予約を削除します。元のファイルは残ります。":"この端末の履歴・送信待ち・招待が消えます。中継に預けたメッセージは削除後も届く場合があります。")
                 .setPositiveButton("削除",(b,k)->{if(running()){note("返信処理の終了後に削除できます");return;}
                     stash();drafts.remove(a.id+"true");drafts.remove(a.id+"false");a.remove();list();}).setNegativeButton("戻る",null).show();
         }).show();
@@ -177,7 +187,7 @@ public class Talk extends Activity {
               .setPositiveButton("削除",(d,i)->{if(running()){note("返信処理の終了後に削除できます");return;}a.mirror.erase();draft.setText("");revision=-1;refresh();}).setNegativeButton("戻る",null).show();
         });
         LinearLayout tabs=row(root);
-        Button real=button(tabs,"本人",!ai,v->{if(ai)conversation(false);});weight(real);
+        Button real=button(tabs,a.imported()?"LINE履歴":"本人",!ai,v->{if(ai)conversation(false);});weight(real);
         Button bot=button(tabs,"AI  ·  端末内",ai,v->{if(!ai)conversation(true);});weight(bot);
         bot.setBackground(bg(ai?purple:pale,14));bot.setTextColor(ai?white:purple);
         LinearLayout bar=row(root);bar.setBackground(bg(ink,16));pad(bar,9,4);
@@ -187,17 +197,21 @@ public class Talk extends Activity {
             link=button(bar,"学習内容",false,v->{
                 Persona p=a.mirror.profile;
                 if(p!=null)new AlertDialog.Builder(this).setTitle("話し方と会話のリズム")
-                    .setMessage(a.mirror.timer.flow(a.id).report()+"\n\n"+a.mirror.timer.rhythm(a.id).report()+"\n\n"+p.report())
+                    .setMessage((a.imported()?"LINE履歴から集計。既読と分内の秒数は推定です。\n\n":"")+a.mirror.timer.flow(a.id).report()+"\n\n"+a.mirror.timer.rhythm(a.id).report()+"\n\n"+p.report())
                     .setNeutralButton(a.mirror.automatic(a.id)?"AI発信をオフ":"AI発信をオン",(d,i)->a.mirror.toggle())
                     .setPositiveButton("閉じる",null).show();
             });
             link.setBackground(bg(pale,12));link.setTextColor(purple);
             autoInfo=label(root,"",13,purple);
         }else{
+        if(a.imported()){
+            link=button(bar,"AIへ",true,v->conversation(true));
+        }else{
         link=button(bar,"",false,v->{if(a.wire!=null)a.pause();else a.open(true);});
         if(a.owner){
             LinearLayout r=row(root);TextView tip=label(r,"招待は1人だけに共有",12,muted);weight(tip);
             button(r,"招待をコピー",false,v->copyInvite());
+        }
         }
         }
         feed=new ListView(this);feed.setDivider(null);feed.setSelector(android.R.color.transparent);feed.setStackFromBottom(true);
@@ -207,6 +221,11 @@ public class Talk extends Activity {
         });
         feed.setTranscriptMode(ListView.TRANSCRIPT_MODE_NORMAL);
         root.addView(feed,new LinearLayout.LayoutParams(-1,0,1));
+        if(!ai&&a.imported()){
+            draft=null;draftKey=null;send=null;
+            label(root,"読み取り専用  ·  LINEへの送信はできません",13,purple);
+            refresh();return;
+        }
         LinearLayout compose=row(root);draft=field(compose,ai?"AIへのメッセージ":"本人へのメッセージ",drafts.getOrDefault(draftKey,""),ai?400:2000);draft.setMaxLines(4);draft.setBackground(bg(white,16));weight(draft);
         if(ai){
             send=button(compose,"AIに送信",true,v->{
@@ -230,8 +249,12 @@ public class Talk extends Activity {
             a.visible=a.id;
             a.db.execSQL("UPDATE rooms SET unread=0 WHERE id=?",new Object[]{a.id});a.nm.cancel(52);a.nm.cancel(a.id,52);
         }
+        if(a.imported()){
+            who.setText(a.peer);detail.setText("LINEのトーク履歴  ·  端末内");
+        }else{
         who.setText(a.peer);detail.setText(a.status);link.setText(a.wire==null?"再接続":"切断");
         send.setEnabled(!a.id.isEmpty());
+        }
         if(revision==a.rev)return;
         revision=a.rev;
         ArrayList<String[]> data=new ArrayList<>();
@@ -243,7 +266,7 @@ public class Talk extends Activity {
     }
     void refreshAI(){
         Persona p=a.mirror.profile;
-        autoInfo.setText("本人には送信されません  ·  AI発信 "+(a.mirror.automatic(a.id)?"ON":"OFF"));
+        autoInfo.setText((a.imported()?"LINE履歴  ·  端末内のみ  ·  AI発信 ":"本人には送信されません  ·  AI発信 ")+(a.mirror.automatic(a.id)?"ON":"OFF"));
         if(visible&&prepareStart&&p!=null&&p.n>0&&lab.engine!=0&&lab.state==Lab.IDLE){
             prepareStart=false;
             String key=a.id;
@@ -286,7 +309,7 @@ public class Talk extends Activity {
                 block.setPadding(dp(me?46:3),dp(6),dp(me?3:46),0);
                 TextView text=label(block,m[1],16,me?white:ink);
                 text.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));text.setBackground(bg(simulated?(me?purple:pale):(me?teal:white),17));text.setTextIsSelectable(true);pad(text,14,10);
-                TextView caption=label(block,m[2]+(!simulated&&me?(m[3].equals("5")?"  ·  既読":m[3].equals("1")?"  ·  配信済み":m[3].equals("2")?"  ·  送信待ち":m[3].equals("3")?"  ·  サーバー保管中":m[3].equals("4")?"  ·  配信確認期限切れ":"  ·  配信未確認"):""),11,muted);if(!simulated&&me&&"5".equals(m[3]))caption.setTextColor(teal);caption.setGravity(me?Gravity.END:Gravity.START);return block;
+                TextView caption=label(block,m[2]+(!simulated&&!a.imported()&&me?(m[3].equals("5")?"  ·  既読":m[3].equals("1")?"  ·  配信済み":m[3].equals("2")?"  ·  送信待ち":m[3].equals("3")?"  ·  サーバー保管中":m[3].equals("4")?"  ·  配信確認期限切れ":"  ·  配信未確認"):""),11,muted);if(!simulated&&me&&"5".equals(m[3]))caption.setTextColor(teal);caption.setGravity(me?Gravity.END:Gravity.START);return block;
             }
         });
         if(keep)feed.setSelectionFromTop(first,offset);else feed.setSelection(data.size()-1);
@@ -296,7 +319,7 @@ public class Talk extends Activity {
     final Runnable checkRead=this::checkVisible;
     void queueCheck(){
         root.removeCallbacks(checkRead);
-        if(resumed&&room&&!ai)root.postDelayed(checkRead,250);
+        if(resumed&&room&&!ai&&!a.imported())root.postDelayed(checkRead,250);
     }
     protected void onResume(){super.onResume();resumed=true;queueCheck();}
     protected void onPause(){resumed=false;root.removeCallbacks(checkRead);super.onPause();}
@@ -304,7 +327,7 @@ public class Talk extends Activity {
         super.onWindowFocusChanged(focus);if(root!=null&&focus)queueCheck();
     }
     void checkVisible(){
-        if(!resumed||!visible||!room||ai||!hasWindowFocus()||!a.id.equals(a.visible)||
+        if(!resumed||!visible||!room||ai||a.imported()||!hasWindowFocus()||!a.id.equals(a.visible)||
            !feed.isShown()||!getSystemService(PowerManager.class).isInteractive()||
            getSystemService(KeyguardManager.class).isKeyguardLocked())return;
         List<String> ids=new ArrayList<>();
