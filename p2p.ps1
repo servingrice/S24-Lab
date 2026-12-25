@@ -30,11 +30,11 @@ if(!(Test-Path test.jks)){
 keytool -genkeypair -alias probe -keystore test.jks -storepass android -keypass android -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=S24 Local Test'
 Assert-ProbeExit
 }
-& "$bt\apksigner.bat" sign --ks test.jks --ks-pass pass:android --out Local-Lab-v4.3.apk aligned.apk
+& "$bt\apksigner.bat" sign --ks test.jks --ks-pass pass:android --out Local-Lab-v4.4.apk aligned.apk
 Assert-ProbeExit
-& "$bt\apksigner.bat" verify --verbose Local-Lab-v4.3.apk
+& "$bt\apksigner.bat" verify --verbose Local-Lab-v4.4.apk
 Assert-ProbeExit
-& "$bt\aapt2.exe" dump badging Local-Lab-v4.3.apk | Select-String 'package:|native-code|launchable-activity|permission'
+& "$bt\aapt2.exe" dump badging Local-Lab-v4.4.apk | Select-String 'package:|native-code|launchable-activity|permission'
 
 
 

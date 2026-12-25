@@ -114,11 +114,36 @@ final class MessengerApp {
     }
     boolean store(String id,String mid,String body,boolean mine){
         ContentValues c=new ContentValues();long time=System.currentTimeMillis();
-        c.put("room",id);c.put("mid",mid);c.put("body",body);c.put("mine",mine?1:0);c.put("stamp",time);c.put("delivered",mine?2:1);
+        c.put("room",id);c.put("mid",mid);c.put("body",body);c.put("mine",mine?1:0);c.put("stamp",time);c.put("delivered",mine?2:6);
         long row=db.insertWithOnConflict("msgs",null,c,SQLiteDatabase.CONFLICT_IGNORE);
         if(row<0)return false;
         db.execSQL("UPDATE rooms SET stamp=?, unread=unread+? WHERE id=?",new Object[]{time,(!mine&&!visible.equals(id))?1:0,id});
         return true;
+    }
+    // Outgoing state 5 is terminal. Incoming 6 = unseen, 7 = receipt queued, 8 = sent.
+    List<String> pendingReads(String room){
+        List<String> ids=new ArrayList<>();
+        try(Cursor c=db.rawQuery("SELECT mid FROM msgs WHERE room=? AND mine=0 AND delivered=7 ORDER BY rowid LIMIT 8",new String[]{room})){
+            while(c.moveToNext())ids.add(c.getString(0));
+        }
+        return ids;
+    }
+    void viewed(String room,List<String> ids){
+        if(ids.isEmpty()||!room.equals(id))return;
+        db.beginTransaction();
+        try{
+            for(String mid:ids)db.execSQL("UPDATE msgs SET delivered=7 WHERE room=? AND mine=0 AND mid=? AND delivered=6",new Object[]{room,mid});
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+        if(isRelay())delivery.kick();
+        else if(wire!=null)wire.flush();
+    }
+    void readSent(String room,String mid){
+        db.execSQL("UPDATE msgs SET delivered=8 WHERE room=? AND mine=0 AND mid=? AND delivered=7",new Object[]{room,mid});
+    }
+    void markRead(String room,String mid){
+        db.execSQL("UPDATE msgs SET delivered=5 WHERE room=? AND mid=? AND mine=1",new Object[]{room,mid});
+        db.delete("deposits","room=? AND mid=?",new String[]{room,mid});
     }
     void receive(String json){
         if(!live())return;
@@ -131,8 +156,12 @@ final class MessengerApp {
                 peer=n;db.execSQL("UPDATE rooms SET name=? WHERE id=?",new Object[]{n,id});publish();return;
             }
             if(!mid.matches("[0-9a-f-]{36}"))return;
-            if(type.equals("ack")){
-                db.execSQL("UPDATE msgs SET delivered=1 WHERE room=? AND mid=? AND mine=1",new Object[]{id,mid});wire.inFlight.remove(mid);wire.flush();rev++;publish();
+            if(type.equals("read")){
+                markRead(id,mid);transmit("read-ok",mid,"");rev++;publish();
+            }else if(type.equals("read-ok")){
+                readSent(id,mid);wire.inFlight.remove("r"+mid);wire.flush();
+            }else if(type.equals("ack")){
+                db.execSQL("UPDATE msgs SET delivered=1 WHERE room=? AND mid=? AND mine=1 AND delivered<>5",new Object[]{id,mid});wire.inFlight.remove(mid);wire.flush();rev++;publish();
             }else if(type.equals("msg")&&value.length()<=2000&&!value.trim().isEmpty()){
                 boolean fresh=save(mid,value,false);transmit("ack",mid,"");
                 if(!fresh)return;

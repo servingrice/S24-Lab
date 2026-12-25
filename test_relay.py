@@ -14,11 +14,13 @@ with tempfile.TemporaryDirectory() as build, srv.Server(("127.0.0.1",0),srv.Rend
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert,key)
     http.socket=ctx.wrap_socket(http.socket,server_side=True)
+    http.store=srv.MailStore(Path(build)/"mail.db")
     http.access="t"*32
     threading.Thread(target=http.serve_forever,daemon=True).start()
     try:
-        subprocess.run([java/"javac","-encoding","UTF-8","-d",build,"Relay.java","RelayTest.java"],check=True)
+        subprocess.run([java/"javac","-encoding","UTF-8","-d",build,"Relay.java","RelayTest.java","Mailbox.java","Discovery.java","ReadTest.java"],check=True)
         subprocess.run([java/"java","-Djavax.net.ssl.trustStore="+str(store),"-Djavax.net.ssl.trustStorePassword=test-only","-ea","-cp",build,"jp.local.probe.RelayTest","https://127.0.0.1:"+str(http.server_port)],check=True)
+        subprocess.run([java/"java","-Djavax.net.ssl.trustStore="+str(store),"-Djavax.net.ssl.trustStorePassword=test-only","-ea","-cp",build,"jp.local.probe.ReadTest","https://127.0.0.1:"+str(http.server_port)],check=True)
         assert len(srv.frames)==3
         for k,(_,data) in srv.frames.items():srv.frames[k]=(0,data)
         srv.clean()

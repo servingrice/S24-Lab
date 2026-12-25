@@ -56,6 +56,9 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
     final HashSet<String> inFlight=new HashSet<>();
     void flush(){
         if(closed||!live||mail)return;
+        for(String mid:a.pendingReads(a.id)){
+            if(!inFlight.contains("r"+mid)&&a.transmit("read",mid,""))inFlight.add("r"+mid);
+        }
         try(android.database.Cursor c=a.db.rawQuery("SELECT mid,body FROM msgs WHERE room=? AND mine=1 AND delivered=2 ORDER BY rowid LIMIT 32",new String[]{a.id})){
             while(c.moveToNext()){
                 String mid=c.getString(0);

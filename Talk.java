@@ -198,6 +198,10 @@ public class Talk extends Activity {
         }
         }
         feed=new ListView(this);feed.setDivider(null);feed.setSelector(android.R.color.transparent);feed.setStackFromBottom(true);
+        if(!ai)feed.setOnScrollListener(new AbsListView.OnScrollListener(){
+            public void onScroll(AbsListView v,int first,int count,int total){queueCheck();}
+            public void onScrollStateChanged(AbsListView v,int state){queueCheck();}
+        });
         feed.setTranscriptMode(ListView.TRANSCRIPT_MODE_NORMAL);
         root.addView(feed,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout compose=row(root);draft=field(compose,ai?"AIへのメッセージ":"本人へのメッセージ",drafts.getOrDefault(draftKey,""),ai?400:2000);draft.setMaxLines(4);draft.setBackground(bg(white,16));weight(draft);
@@ -229,9 +233,9 @@ public class Talk extends Activity {
         if(revision==a.rev)return;
         revision=a.rev;
         ArrayList<String[]> data=new ArrayList<>();
-        try(Cursor c=a.db.rawQuery("SELECT mine,body,stamp,delivered FROM msgs WHERE room=? ORDER BY stamp,rowid",new String[]{a.id})){
+        try(Cursor c=a.db.rawQuery("SELECT mine,body,stamp,delivered,mid FROM msgs WHERE room=? ORDER BY stamp,rowid",new String[]{a.id})){
             SimpleDateFormat df=new SimpleDateFormat("M/d HH:mm",Locale.JAPAN);
-            while(c.moveToNext())data.add(new String[]{c.getString(0),c.getString(1),df.format(new Date(c.getLong(2))),c.getString(3)});
+            while(c.moveToNext())data.add(new String[]{c.getString(0),c.getString(1),df.format(new Date(c.getLong(2))),c.getString(3),c.getString(4)});
         }
         display(data);
     }
@@ -264,6 +268,10 @@ public class Talk extends Activity {
     }
     void display(ArrayList<String[]> data){
         final boolean simulated=ai;
+        int first=feed.getFirstVisiblePosition();
+        boolean keep=!ai&&feed.getChildCount()>0&&(feed.getLastVisiblePosition()<feed.getCount()-1||
+            feed.getChildAt(feed.getChildCount()-1).getBottom()>feed.getHeight()+dp(6));
+        int offset=keep?feed.getChildAt(0).getTop():0;
         feed.setAdapter(new BaseAdapter(){
             public int getCount(){return data.size();}
             public Object getItem(int p){return data.get(p);}
@@ -274,10 +282,41 @@ public class Talk extends Activity {
                 block.setPadding(dp(me?46:3),dp(6),dp(me?3:46),0);
                 TextView text=label(block,m[1],16,me?white:ink);
                 text.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));text.setBackground(bg(simulated?(me?purple:pale):(me?teal:white),17));text.setTextIsSelectable(true);pad(text,14,10);
-                TextView caption=label(block,m[2]+(!simulated&&me?(m[3].equals("1")?"  ·  配信済み":m[3].equals("2")?"  ·  送信待ち":m[3].equals("3")?"  ·  サーバー保管中":m[3].equals("4")?"  ·  配信確認期限切れ":"  ·  配信未確認"):""),11,muted);caption.setGravity(me?Gravity.END:Gravity.START);return block;
+                TextView caption=label(block,m[2]+(!simulated&&me?(m[3].equals("5")?"  ·  既読":m[3].equals("1")?"  ·  配信済み":m[3].equals("2")?"  ·  送信待ち":m[3].equals("3")?"  ·  サーバー保管中":m[3].equals("4")?"  ·  配信確認期限切れ":"  ·  配信未確認"):""),11,muted);if(!simulated&&me&&"5".equals(m[3]))caption.setTextColor(teal);caption.setGravity(me?Gravity.END:Gravity.START);return block;
             }
         });
-        feed.setSelection(data.size()-1);
+        if(keep)feed.setSelectionFromTop(first,offset);else feed.setSelection(data.size()-1);
+        if(!ai)queueCheck();
+    }
+    boolean resumed;
+    final Runnable checkRead=this::checkVisible;
+    void queueCheck(){
+        root.removeCallbacks(checkRead);
+        if(resumed&&room&&!ai)root.postDelayed(checkRead,250);
+    }
+    protected void onResume(){super.onResume();resumed=true;queueCheck();}
+    protected void onPause(){resumed=false;root.removeCallbacks(checkRead);super.onPause();}
+    public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);if(root!=null&&focus)queueCheck();
+    }
+    void checkVisible(){
+        if(!resumed||!visible||!room||ai||!hasWindowFocus()||!a.id.equals(a.visible)||
+           !feed.isShown()||!getSystemService(PowerManager.class).isInteractive()||
+           getSystemService(KeyguardManager.class).isKeyguardLocked())return;
+        List<String> ids=new ArrayList<>();
+        Rect bounds=new Rect();
+        for(int i=0;i<feed.getChildCount();i++){
+            View row=feed.getChildAt(i);
+            int pos=feed.getFirstVisiblePosition()+i;
+            if(pos>=feed.getCount())break;
+            String[] m=(String[])feed.getItemAtPosition(pos);
+            if(!"0".equals(m[0])||!"6".equals(m[3]))continue;
+            View body=((ViewGroup)row).getChildAt(0);
+            if(body.getGlobalVisibleRect(bounds)&&bounds.height()>=Math.min(body.getHeight(),feed.getHeight())/2){
+                ids.add(m[4]);m[3]="7";
+            }
+        }
+        a.viewed(a.id,ids);
     }
 }
 

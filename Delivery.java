@@ -62,7 +62,7 @@ final class Delivery {
         final String room,code;
         final boolean owner;
         final List<Runnable> callbacks=new ArrayList<>();
-        Mailbox client;
+        Mailbox client,reads;
         boolean busy,requested;
         int failures,round;
         long nextExpiryCheck;
@@ -81,25 +81,39 @@ final class Delivery {
             try(Cursor c=app.db.rawQuery("SELECT mid,body FROM msgs WHERE room=? AND mine=1 AND delivered=2 ORDER BY rowid LIMIT 8",new String[]{room})){
                 while(c.moveToNext())pending.put(c.getString(0),c.getString(1));
             }
+            List<String> viewed=app.pendingReads(room);
+            boolean awaiting;
+            try(Cursor c=app.db.rawQuery("SELECT 1 FROM msgs WHERE room=? AND ((mine=1 AND delivered IN (1,2,3,4)) OR (mine=0 AND delivered=8)) LIMIT 1",new String[]{room})){
+                awaiting=c.moveToFirst();
+            }
             String name=app.name();
             network.execute(()->{
                 try{
                     if(client==null)client=new Mailbox(code,Wire.room(code),owner);
                     Mailbox.Result result=client.sync(name,client.confirm.isEmpty()?pending:Collections.emptyMap());
-                    main.post(()->complete(result,null,!pending.isEmpty()));
-                }catch(Exception e){main.post(()->complete(null,e,!pending.isEmpty()));}
+                    Mailbox.Result rr=null;
+                    if(!viewed.isEmpty()||awaiting||(reads!=null&&!reads.confirm.isEmpty())){
+                        try{
+                            if(reads==null)reads=client.readBox();
+                            rr=reads.syncReads(client.relay,viewed);
+                        }catch(Exception ignored){ /* Keep receipts queued without blocking chat. */ }
+                    }
+                    Mailbox.Result received=rr;
+                    main.post(()->complete(result,received,null,!pending.isEmpty()));
+                }catch(Exception e){main.post(()->complete(null,null,e,!pending.isEmpty()));}
             });
         }
-        void complete(Mailbox.Result result,Exception error,boolean hadPending){
+        void complete(Mailbox.Result result,Mailbox.Result rr,Exception error,boolean hadPending){
             busy=false;
             if(boxes.get(room)!=this)return;
             boolean again=false;
             if(error==null){
                 failures=0;
                 try{
-                    commit(result);
+                    commit(result,rr);
+                    if(rr!=null)reads.confirm.addAll(rr.receipts);
                     client.confirm.addAll(result.receipts);
-                    again=!result.receipts.isEmpty()||hadPending||requested;
+                    again=!result.receipts.isEmpty()||hadPending||requested||(rr!=null&&(!rr.receipts.isEmpty()||rr.uploaded.size()==8));
                 }catch(android.database.SQLException ex){error=ex;}
             }
             if(error!=null){
@@ -117,7 +131,7 @@ final class Delivery {
             if(active())main.postDelayed(this,error==null?2200L:Math.min(30000L,3000L*failures));
             else if(again)schedule(true);
         }
-        void commit(Mailbox.Result result){
+        void commit(Mailbox.Result result,Mailbox.Result rr){
             boolean fresh=false,changed=false;
             String nick=null;
             app.db.beginTransaction();
@@ -143,10 +157,20 @@ final class Delivery {
                         }
                     }else if("A".equals(m[0])){
                         app.db.delete("deposits","room=? AND mid=?",new String[]{room,m[1]});
-                        app.db.execSQL("UPDATE msgs SET delivered=1 WHERE room=? AND mid=? AND mine=1",new Object[]{room,m[1]});
+                        app.db.execSQL("UPDATE msgs SET delivered=1 WHERE room=? AND mid=? AND mine=1 AND delivered<>5",new Object[]{room,m[1]});
                         changed=true;
                     }else{
                         fresh|=app.store(room,m[1],m[2],false);
+                    }
+                }
+                if(rr!=null){
+                    for(String mid:rr.uploaded)app.readSent(room,mid);
+                    for(String[] m:rr.incoming){
+                        if("M".equals(m[0])&&"read".equals(m[2])){
+                            app.markRead(room,m[1]);changed=true;
+                        }else if("A".equals(m[0])){
+                            app.db.execSQL("UPDATE msgs SET delivered=9 WHERE room=? AND mid=? AND mine=0 AND delivered=8",new Object[]{room,m[1]});
+                        }
                     }
                 }
                 app.db.setTransactionSuccessful();

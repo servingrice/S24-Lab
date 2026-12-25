@@ -26,6 +26,18 @@ final class Mailbox {
             relay=new Relay(parts[0],room,parts[1].substring(0,32),secret,owner);
         }
     }
+    // Independent encrypted mailbox keeps v4.3 servers and clients compatible.
+    Mailbox readBox()throws Exception{
+        StringBuilder id=new StringBuilder();
+        for(byte b:Discovery.derive("read-room-v1",room))id.append(String.format(Locale.ROOT,"%02x",b&255));
+        return new Mailbox(code,id.toString(),side.equals("a"));
+    }
+    Result syncReads(Relay route,List<String> ids)throws Exception{
+        relay=route;
+        Map<String,String> out=new LinkedHashMap<>();
+        for(String mid:ids)out.put(mid,"read");
+        return sync(null,out);
+    }
     byte[] aad(String from,String kind,String id){return (room+"/"+from+"/"+kind+"/"+id).getBytes(UTF_8);}
     String seal(String kind,String id,String value)throws Exception{
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
@@ -56,7 +68,7 @@ final class Mailbox {
         if(relay==null)relay=discovery.resolve(null);
         Result result=new Result();
         List<String> lines=new ArrayList<>(confirm);
-        boolean announce=!name.equals(advertised)||System.currentTimeMillis()>nextName;
+        boolean announce=name!=null&&(!name.equals(advertised)||System.currentTimeMillis()>nextName);
         if(announce)lines.add(seal("N",ZERO,name));
         for(Map.Entry<String,String> e:outgoing.entrySet()){
             lines.add(seal("M",e.getKey(),e.getValue()));
