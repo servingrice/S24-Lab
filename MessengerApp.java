@@ -65,7 +65,7 @@ final class MessengerApp {
         }
     }
     void remove(){
-        delivery.pause();nm.cancel(id,52);
+        pref.edit().remove("starter-"+id).apply();delivery.pause();nm.cancel(id,52);
         disconnect("オフライン");
         db.execSQL("DELETE FROM msgs WHERE room=?",new Object[]{id});
         db.delete("deposits","room=?",new String[]{id});

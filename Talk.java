@@ -16,11 +16,11 @@ public class Talk extends Activity {
     final int ink=0xff112b39,teal=0xff006e62,muted=0xff496277,white=0xffffffff,light=0xffdef2ec;
     MessengerApp a;
     LinearLayout root;
-    TextView who,detail;
+    TextView who,detail,autoInfo;
     Button link,send;
     EditText draft;
     ListView feed;
-    boolean room,visible,ai;
+    boolean room,visible,ai,prepareStart;
     Lab lab;
     final int purple=0xff6241aa,pale=0xffefeaff;
     final Map<String,String> drafts=new HashMap<>();
@@ -162,19 +162,19 @@ public class Talk extends Activity {
             if(a.owner&&i==0){new AlertDialog.Builder(this).setTitle("招待コード").setMessage(a.code)
                 .setPositiveButton("コピー",(b,k)->copyInvite()).setNegativeButton("閉じる",null).show();return;}
             new AlertDialog.Builder(this).setTitle("このトークを削除しますか？").setMessage("この端末の履歴・送信待ち・招待が消えます。中継に預けたメッセージは削除後も届く場合があります。")
-                .setPositiveButton("削除",(b,k)->{if(running()){note("先にAIの生成を停止してください");return;}
+                .setPositiveButton("削除",(b,k)->{if(running()){note("返信処理の終了後に削除できます");return;}
                     stash();drafts.remove(a.id+"true");drafts.remove(a.id+"false");a.remove();list();}).setNegativeButton("戻る",null).show();
         }).show();
     }
     void conversation(boolean simulate){
-        stash();ai=simulate;draftKey=a.id+ai;a.visible=a.aiVisible="";
+        stash();ai=simulate;prepareStart=ai;draftKey=a.id+ai;a.visible=a.aiVisible="";
         room=true;root.removeAllViews();revision=-1;
         LinearLayout top=row(root);button(top,"戻る",false,v->list());
         who=label(top,a.peer,18,ink);strong(who);pad(who,7,0);weight(who);who.setSingleLine();
         button(top,ai?"AI履歴を消去":"設定",false,v->{
             if(!ai){menu();return;}
             new AlertDialog.Builder(this).setMessage("この相手とのAI履歴だけを削除しますか？ 本人のトークと学習内容は残ります。")
-              .setPositiveButton("削除",(d,i)->{if(running()){note("先に生成を停止してください");return;}a.mirror.erase();draft.setText("");revision=-1;refresh();}).setNegativeButton("戻る",null).show();
+              .setPositiveButton("削除",(d,i)->{if(running()){note("返信処理の終了後に削除できます");return;}a.mirror.erase();draft.setText("");revision=-1;refresh();}).setNegativeButton("戻る",null).show();
         });
         LinearLayout tabs=row(root);
         Button real=button(tabs,"本人",!ai,v->{if(ai)conversation(false);});weight(real);
@@ -186,10 +186,13 @@ public class Talk extends Activity {
             bar.setBackground(bg(0xff31234e,16));detail.setTextColor(white);
             link=button(bar,"学習内容",false,v->{
                 Persona p=a.mirror.profile;
-                if(p!=null)new AlertDialog.Builder(this).setTitle("話し方のプロフィール").setMessage(p.report()+"\n\n"+a.mirror.timer.rhythm(a.id).report()).setPositiveButton("閉じる",null).show();
+                if(p!=null)new AlertDialog.Builder(this).setTitle("話し方と会話のリズム")
+                    .setMessage(a.mirror.timer.flow(a.id).report()+"\n\n"+a.mirror.timer.rhythm(a.id).report()+"\n\n"+p.report())
+                    .setNeutralButton(a.mirror.automatic(a.id)?"AI発信をオフ":"AI発信をオン",(d,i)->a.mirror.toggle())
+                    .setPositiveButton("閉じる",null).show();
             });
             link.setBackground(bg(pale,12));link.setTextColor(purple);
-            label(root,"AIの推測です。本人には送信されません。",13,purple);
+            autoInfo=label(root,"",13,purple);
         }else{
         link=button(bar,"",false,v->{if(a.wire!=null)a.pause();else a.open(true);});
         if(a.owner){
@@ -209,7 +212,7 @@ public class Talk extends Activity {
             send=button(compose,"AIに送信",true,v->{
                 String q=draft.getText().toString().trim();
                 if(!q.isEmpty()&&(lab.state==Lab.IDLE||lab.job!=null)&&lab.engine!=0&&a.mirror.profile!=null&&a.mirror.profile.n>0){
-                    draft.setText("");lab.simulate(a.mirror.new Job(q));
+                    draft.setText("");a.mirror.send(q);
                 }
             });
             send.setBackground(bg(purple,14));refresh();return;
@@ -240,6 +243,12 @@ public class Talk extends Activity {
     }
     void refreshAI(){
         Persona p=a.mirror.profile;
+        autoInfo.setText("本人には送信されません  ·  AI発信 "+(a.mirror.automatic(a.id)?"ON":"OFF"));
+        if(visible&&prepareStart&&p!=null&&p.n>0&&lab.engine!=0&&lab.state==Lab.IDLE){
+            prepareStart=false;
+            String key=a.id;
+            root.post(()->{if(visible&&room&&ai&&key.equals(a.id)&&lab.state==Lab.IDLE)a.mirror.prepare(key,p);});
+        }
         who.setText(a.peer+" · AI");
         String info=p==null?"学習中…":p.n==0?"本人からのメッセージを受信すると使えます":p.n+" 件を学習"+(p.n<5?"  ·  サンプル少なめ":"");
         detail.setText(info+"\n"+(lab.engine==0?"ホームでモデルを選択":lab.title));
@@ -248,7 +257,7 @@ public class Talk extends Activity {
         if(revision==a.mirror.timer.version)return;
         revision=a.mirror.timer.version;
         ArrayList<String[]> turns=new ArrayList<>();
-        String sql="SELECT 1 AS mine,q AS body,sent AS stamp,seen,seq FROM ai_turns WHERE room=? UNION ALL "+
+        String sql="SELECT 1 AS mine,q AS body,sent AS stamp,seen,seq FROM ai_turns WHERE room=? AND kind=0 UNION ALL "+
             "SELECT 0,reply,due,ok,seq FROM ai_turns WHERE room=? AND ok IN (0,1) ORDER BY stamp,seq,mine DESC";
         SimpleDateFormat fmt=new SimpleDateFormat("HH:mm",Locale.JAPAN);
         try(Cursor c=a.db.rawQuery(sql,new String[]{a.id,a.id})){
