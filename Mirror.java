@@ -10,10 +10,12 @@ final class Mirror {
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     volatile int generation;
     Persona profile;
+    final ReplyAlarm.Timer timer;
     Mirror(MessengerApp a){
         app=a;lab=(Lab)a.ctx;
         a.db.execSQL("CREATE TABLE IF NOT EXISTS ai_turns(seq INTEGER PRIMARY KEY,room TEXT,q TEXT,reply TEXT,ok INTEGER)");
         a.db.execSQL("CREATE INDEX IF NOT EXISTS ai_room ON ai_turns(room,seq)");
+        timer=new ReplyAlarm.Timer(a);
     }
     void learn(){
         String key=app.id;
@@ -33,17 +35,17 @@ final class Mirror {
     }
     void erase(){
         app.db.delete("ai_turns","room=?",new String[]{app.id});
-        app.nm.cancel(43);
+        app.nm.cancel(43);app.nm.cancel(app.id,45);timer.version++;timer.tick();
     }
     final class Job {
         final String key=app.id;
         final Persona style=profile;
         final String input;
-        String partial="考え中…";
-        Job(String q){input=q;}
+        final long sent=System.currentTimeMillis(),seq;
+        Job(String q){input=q;seq=timer.enqueue(key,input,sent);}
         int infer(){
             ArrayDeque<String> history=new ArrayDeque<>();
-            try(Cursor c=app.db.rawQuery("SELECT q,reply FROM ai_turns WHERE room=? AND ok=1 ORDER BY seq DESC LIMIT 4",new String[]{key})){
+            try(Cursor c=app.db.rawQuery("SELECT q,reply FROM ai_turns WHERE room=? AND ok IN (1,3) ORDER BY seq DESC LIMIT 4",new String[]{key})){
                 while(c.moveToNext())history.addFirst(Persona.pair(c.getString(0),c.getString(1),lab.jp));
             }
             String head=style.prefix(input,lab.jp,false),turn=Persona.question(input,lab.jp);
@@ -55,7 +57,7 @@ final class Mirror {
             }
         }
         void finish(boolean ok){
-            app.db.execSQL("INSERT INTO ai_turns(room,q,reply,ok) VALUES(?,?,?,?)",new Object[]{key,input,ok?lab.text.trim():lab.status,ok?1:0});
+            timer.finish(this,ok);
         }
     }
 }

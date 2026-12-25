@@ -41,10 +41,17 @@ public class Lab extends Application {
         if(observer!=null)observer.run();
         if(MessengerApp.instance!=null)MessengerApp.instance.publish();
     }
+    final ArrayDeque<Mirror.Job> queue=new ArrayDeque<>();
+    String previousStatus;
+    boolean busy(String key){
+        if(job!=null&&job.key.equals(key))return true;
+        for(Mirror.Job j:queue)if(j.key.equals(key))return true;
+        return false;
+    }
     void simulate(Mirror.Job j){
-        if(state!=IDLE||engine==0||j.style==null||j.style.n==0)return;
-        job=j;stop=false;state=PENDING;status="トークAIを準備中…";
-        getSystemService(NotificationManager.class).cancel(43);
+        if(job!=null){queue.add(j);publish();return;}
+        previousStatus=status;
+        job=j;stop=false;state=PENDING;
         resetRun(engine);publish();
         try{startForegroundService(new Intent(this,InferService.class));}
         catch(RuntimeException ex){generate(null);}
@@ -150,26 +157,21 @@ public class Lab extends Application {
         String speed=count<2?"—":String.format(Locale.US,"%.2f",(count-1)*1e9/(now-first));
         String result=String.format(Locale.US,"初回 %.2f 秒   /   %s tok/s   /   %d tok",(first-beginNanos)/1e9,speed,count);
         main.post(()->{
+            if(job!=null)return;
             metrics=result;
-            if(job!=null){
-                if(!current.trim().isEmpty())job.partial=current.trim();
-                if(observer!=null)observer.run();
-                if(job.key.equals(MessengerApp.instance.aiVisible))MessengerApp.instance.publish();
-                return;
-            }
-            else if(!current.trim().isEmpty())chat.set(chat.size()-1,current.trim());
+            if(!current.trim().isEmpty())chat.set(chat.size()-1,current.trim());
             publish();
         });
     }
     void generate(InferService service){
         if(state!=PENDING)return;
-        state=RUNNING;status=service==null?"画面内で生成中":"生成中";publish();
+        state=RUNNING;if(job==null)status=service==null?"画面内で生成中":"生成中";publish();
         ArrayDeque<String> prev=new ArrayDeque<>(history);
         long ptr=engine;
         worker.execute(()->{
             count=0;text="";lastPost=first=0;beginNanos=System.nanoTime();
             int rc;
-            if(job!=null)rc=job.infer();else do{
+            if(job!=null){try{rc=job.infer();}catch(RuntimeException e){rc=-2;}}else do{
                 String prompt=(jp?"":"<|im_start|>system\n自然な日本語で短く答えて。返信文だけを書いて。<|im_end|>\n")+String.join("",prev)+turn;
                 rc=run(ptr,prompt.getBytes(StandardCharsets.UTF_8),64,fresh);
                 if(rc!=-1||prev.isEmpty())break;
@@ -184,11 +186,17 @@ public class Lab extends Application {
                 else if(code<0)status="推論エラー";
                 else if(!success)status="出力なし";
                 else status=code==1?"生成完了  ·  64トークン上限":"生成完了";
-                if(count==0)metrics="計測値なし";
+                if(count==0&&job==null)metrics="計測値なし";
                 if(job!=null)job.finish(success);else if(text.trim().isEmpty())chat.set(chat.size()-1,status);
                 if(success&&job==null){
                     history.clear();history.addAll(prev);
                     history.add(turn+text+(jp?"<|end|>":"<|im_end|>\n"));
+                }
+                if(job!=null){
+                    status=previousStatus;
+                    if(!queue.isEmpty()){
+                        job=queue.remove();state=PENDING;stop=false;resetRun(engine);publish();generate(service);return;
+                    }
                 }
                 if(service!=null)service.complete(success,stop||code==2);
                 job=null;state=IDLE;publish();

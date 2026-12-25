@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="jp.local.probe" android:versionCode="8" android:versionName="4.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="jp.local.probe" android:versionCode="9" android:versionName="4.5">
 <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/>
 <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -12,5 +12,7 @@
 <service android:name=".MailJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
 <service android:name=".InferService" android:foregroundServiceType="specialUse" android:exported="false">
 <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated local LLM inference only until the active response finishes, with notification cancellation."/>
-</service><activity android:name=".Talk" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:exported="false"/><service android:name=".PeerService" android:foregroundServiceType="specialUse" android:exported="false"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Maintain a user-started direct or encrypted relay text chat session with an ongoing disconnect control until the session ends."/></service></application></manifest>
+</service><activity android:name=".Talk" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:exported="false"/><service android:name=".PeerService" android:foregroundServiceType="specialUse" android:exported="false"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Maintain a user-started direct or encrypted relay text chat session with an ongoing disconnect control until the session ends."/></service><receiver android:name=".ReplyAlarm" android:exported="false">
+<intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+</receiver></application></manifest>
 

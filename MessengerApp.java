@@ -142,7 +142,7 @@ final class MessengerApp {
         db.execSQL("UPDATE msgs SET delivered=8 WHERE room=? AND mine=0 AND mid=? AND delivered=7",new Object[]{room,mid});
     }
     void markRead(String room,String mid){
-        db.execSQL("UPDATE msgs SET delivered=5 WHERE room=? AND mid=? AND mine=1",new Object[]{room,mid});
+        db.execSQL("UPDATE msgs SET delivered=5,seen_at=CASE WHEN delivered=5 THEN seen_at ELSE ? END WHERE room=? AND mid=? AND mine=1",new Object[]{System.currentTimeMillis(),room,mid});
         db.delete("deposits","room=? AND mid=?",new String[]{room,mid});
     }
     void receive(String json){

@@ -85,6 +85,7 @@ public class Main extends Activity {
         });
         r.addView(entry,new LinearLayout.LayoutParams(0,-2,3));
         send=button(r,"送信",true,v->{
+            if(lab.job!=null)return;
             if(lab.state>=Lab.PENDING){lab.cancel();return;}
             if(lab.engine==0){choose();return;}
             String msg=entry.getText().toString().trim();if(!msg.isEmpty())begin(msg,false);
@@ -133,7 +134,7 @@ public class Main extends Activity {
         entry.setText("");lab.begin(msg,standard);
     }
     void render(){
-        boolean idle=lab.state==Lab.IDLE,live=lab.state>=Lab.PENDING;
+        boolean idle=lab.state==Lab.IDLE||lab.job!=null,live=lab.job==null&&lab.state>=Lab.PENDING;
         model.setText(lab.model.isEmpty()&&idle?"モデルを選択":lab.title);
         status.setText(lab.status);info.setText(lab.meta);stats.setText(lab.metrics);
         card.setEnabled(idle);enable(bench,idle&&lab.engine!=0);enable(reset,idle&&!lab.chat.isEmpty());

@@ -32,8 +32,11 @@ public class InferService extends Service {
         if(lab.state!=Lab.PENDING){stopSelf();return START_NOT_STICKY;}
         try{
             PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,InferService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
-            Notification n=notice(LIVE,"回答を生成中",lab.title+"  ·  端末内で処理しています")
-                .setOngoing(true).addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"停止",stop).build()).build();
+            Notification.Builder builder=lab.job!=null?notice(LIVE,"演算中",""):notice(LIVE,"回答を生成中",lab.title+"  ·  端末内で処理しています")
+                .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"停止",stop).build());
+            if(lab.job!=null&&Build.VERSION.SDK_INT>=31)
+                builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+            Notification n=builder.setOngoing(true).build();
             startForeground(41,n);started=true;
             lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"S24Lab:reply");
             lock.acquire(10*60*1000L);
@@ -45,10 +48,9 @@ public class InferService extends Service {
     void complete(boolean success,boolean cancelled){
         unlock();stopForeground(STOP_FOREGROUND_REMOVE);started=false;
         NotificationManager m=getSystemService(NotificationManager.class);
-        if(!cancelled&&m.areNotificationsEnabled()){
+        if(((Lab)getApplication()).job==null&&!cancelled&&m.areNotificationsEnabled()){
             try{
-                boolean ai=((Lab)getApplication()).job!=null;
-                m.notify(ai?43:42,notice(DONE,success?(ai?"トークAIの返信が完成しました":"回答が完成しました"):"生成できませんでした","タップして S24 Local Lab で確認")
+                m.notify(42,notice(DONE,success?"回答が完成しました":"生成できませんでした","タップして S24 Local Lab で確認")
                   .setAutoCancel(true).build());
             }catch(SecurityException ignored){}
         }

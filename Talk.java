@@ -29,7 +29,7 @@ public class Talk extends Activity {
         if(draftKey!=null&&draft!=null)drafts.put(draftKey,draft.getText().toString());
         draftKey=null;
     }
-    boolean running(){return lab.job!=null&&lab.job.key.equals(a.id);}
+    boolean running(){return lab.busy(a.id);}
     void showAI(String key){
         Runnable go=()->{a.select(key);if(key.equals(a.id))conversation(true);else list();};
         if(a.wire!=null&&!key.equals(a.id))new AlertDialog.Builder(this).setMessage("現在の接続を終了して別のトークのAIを開きますか？")
@@ -74,7 +74,7 @@ public class Talk extends Activity {
     }
     protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);if(room)b.putString(ai?"mirror":"room",a.id);}
     public void onBackPressed(){if(room)list();else super.onBackPressed();}
-    public void onStart(){super.onStart();visible=true;a.update=observer;refresh();if(!ai)a.delivery.all(()->{});}
+    public void onStart(){super.onStart();a.mirror.timer.tick();visible=true;a.update=observer;refresh();if(!ai)a.delivery.all(()->{});}
     public void onStop(){visible=false;if(a.update==observer){a.update=null;a.visible=a.aiVisible="";}super.onStop();}
     void list(){
         stash();room=false;ai=false;a.visible=a.aiVisible="";root.removeAllViews();
@@ -186,7 +186,7 @@ public class Talk extends Activity {
             bar.setBackground(bg(0xff31234e,16));detail.setTextColor(white);
             link=button(bar,"学習内容",false,v->{
                 Persona p=a.mirror.profile;
-                if(p!=null)new AlertDialog.Builder(this).setTitle("話し方のプロフィール").setMessage(p.report()).setPositiveButton("閉じる",null).show();
+                if(p!=null)new AlertDialog.Builder(this).setTitle("話し方のプロフィール").setMessage(p.report()+"\n\n"+a.mirror.timer.rhythm(a.id).report()).setPositiveButton("閉じる",null).show();
             });
             link.setBackground(bg(pale,12));link.setTextColor(purple);
             label(root,"AIの推測です。本人には送信されません。",13,purple);
@@ -207,9 +207,8 @@ public class Talk extends Activity {
         LinearLayout compose=row(root);draft=field(compose,ai?"AIへのメッセージ":"本人へのメッセージ",drafts.getOrDefault(draftKey,""),ai?400:2000);draft.setMaxLines(4);draft.setBackground(bg(white,16));weight(draft);
         if(ai){
             send=button(compose,"AIに送信",true,v->{
-                if(running()){lab.cancel();return;}
                 String q=draft.getText().toString().trim();
-                if(!q.isEmpty()&&lab.state==Lab.IDLE&&lab.engine!=0&&a.mirror.profile!=null&&a.mirror.profile.n>0){
+                if(!q.isEmpty()&&(lab.state==Lab.IDLE||lab.job!=null)&&lab.engine!=0&&a.mirror.profile!=null&&a.mirror.profile.n>0){
                     draft.setText("");lab.simulate(a.mirror.new Job(q));
                 }
             });
@@ -223,7 +222,7 @@ public class Talk extends Activity {
     }
     void refresh(){
         if(!room){if(visible)list();return;}
-        if(ai){if(visible)a.aiVisible=a.id;refreshAI();return;}
+        if(ai){if(visible){a.aiVisible=a.id;a.nm.cancel(a.id,45);}refreshAI();return;}
         if(visible){
             a.visible=a.id;
             a.db.execSQL("UPDATE rooms SET unread=0 WHERE id=?",new Object[]{a.id});a.nm.cancel(52);a.nm.cancel(a.id,52);
@@ -239,37 +238,33 @@ public class Talk extends Activity {
         }
         display(data);
     }
-    ArrayList<String[]> turns;
-    Mirror.Job lastJob;
     void refreshAI(){
         Persona p=a.mirror.profile;
         who.setText(a.peer+" · AI");
         String info=p==null?"学習中…":p.n==0?"本人からのメッセージを受信すると使えます":p.n+" 件を学習"+(p.n<5?"  ·  サンプル少なめ":"");
-        detail.setText(info+"\n"+(running()?lab.status:lab.state!=Lab.IDLE?"モデル使用中":lab.engine==0?"ホームでモデルを選択":lab.title));
-        boolean enabled=running()&&!lab.stop||lab.state==Lab.IDLE&&lab.engine!=0&&p!=null&&p.n>0;
-        send.setText(running()?"停止":"AIに送信");send.setEnabled(enabled);send.setAlpha(enabled?1f:.4f);
-        if(revision==-1||lastJob!=lab.job){
-            revision=0;lastJob=lab.job;turns=new ArrayList<>();
-            try(Cursor c=a.db.rawQuery("SELECT q,reply,ok FROM ai_turns WHERE room=? ORDER BY seq",new String[]{a.id})){
-                while(c.moveToNext()){
-                    turns.add(new String[]{"1",c.getString(0),"自分"});
-                    turns.add(new String[]{"0",c.getString(1),c.getInt(2)==1?"AI":"生成状況"});
-                }
+        detail.setText(info+"\n"+(lab.engine==0?"ホームでモデルを選択":lab.title));
+        boolean enabled=(lab.state==Lab.IDLE||lab.job!=null)&&lab.engine!=0&&p!=null&&p.n>0;
+        send.setEnabled(enabled);send.setAlpha(enabled?1f:.4f);
+        if(revision==a.mirror.timer.version)return;
+        revision=a.mirror.timer.version;
+        ArrayList<String[]> turns=new ArrayList<>();
+        String sql="SELECT 1 AS mine,q AS body,sent AS stamp,seen,seq FROM ai_turns WHERE room=? UNION ALL "+
+            "SELECT 0,reply,due,ok,seq FROM ai_turns WHERE room=? AND ok IN (0,1) ORDER BY stamp,seq,mine DESC";
+        SimpleDateFormat fmt=new SimpleDateFormat("HH:mm",Locale.JAPAN);
+        try(Cursor c=a.db.rawQuery(sql,new String[]{a.id,a.id})){
+            while(c.moveToNext()){
+                boolean mine=c.getInt(0)==1;
+                String time=c.getLong(2)==0?"":"  "+fmt.format(new Date(c.getLong(2)));
+                String label=mine?"自分"+time+(c.getInt(3)==1?"  ·  既読":""):(c.getInt(3)==1?"AI":"生成状況")+time;
+                turns.add(new String[]{c.getString(0),c.getString(1),label});
             }
-            if(running()){
-                turns.add(new String[]{"1",lab.job.input,"自分"});
-                turns.add(new String[]{"0",lab.job.partial,"AI"});
-            }
-            display(turns);
-        }else if(running()){
-            turns.get(turns.size()-1)[1]=lab.job.partial;
-            ((BaseAdapter)feed.getAdapter()).notifyDataSetChanged();
         }
+        display(turns);
     }
     void display(ArrayList<String[]> data){
         final boolean simulated=ai;
         int first=feed.getFirstVisiblePosition();
-        boolean keep=!ai&&feed.getChildCount()>0&&(feed.getLastVisiblePosition()<feed.getCount()-1||
+        boolean keep=feed.getChildCount()>0&&(feed.getLastVisiblePosition()<feed.getCount()-1||
             feed.getChildAt(feed.getChildCount()-1).getBottom()>feed.getHeight()+dp(6));
         int offset=keep?feed.getChildAt(0).getTop():0;
         feed.setAdapter(new BaseAdapter(){
