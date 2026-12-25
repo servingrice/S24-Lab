@@ -52,56 +52,22 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
     final SecretKeySpec key;
     final boolean owner;
     final MessengerApp a;
-    Relay relay;
-    final Discovery discovery;
-    void resolve(){
-        if(closed)return;
-        if(SystemClock.elapsedRealtime()-started>155000){fail("自動検索が時間切れです。サーバー起動後に再接続してください");return;}
-        live=false;
-        a.state("中継先を自動検索中…");
-        io.execute(()->{
-            try{
-                Relay route=discovery.resolve(relay);
-                later(()->{
-                    relay=route;
-                    a.state("暗号化中継 · 相手を待っています");
-                    exchange();
-                });
-            }catch(Exception e){later(()->main.postDelayed(this::resolve,6000));}
-        });
-    }
-    void retryRelay(){
-        if(live){started=SystemClock.elapsedRealtime();live=false;}
-        a.state("中継の再起動を待っています…");
-        main.postDelayed(this::resolve,4500);
-    }
-    long lastPeer;
-    void exchange(){
-        if(closed)return;
-        long now=SystemClock.elapsedRealtime();
-        if(live?now-lastPeer>30000:now-started>155000){
-            fail("中継の応答待ちが終了しました。両方で再接続してください");return;
+    final boolean mail;
+    final HashSet<String> inFlight=new HashSet<>();
+    void flush(){
+        if(closed||!live||mail)return;
+        try(android.database.Cursor c=a.db.rawQuery("SELECT mid,body FROM msgs WHERE room=? AND mine=1 AND delivered=2 ORDER BY rowid LIMIT 32",new String[]{a.id})){
+            while(c.moveToNext()){
+                String mid=c.getString(0);
+                if(inFlight.contains(mid))continue;
+                if(!a.transmit("msg",mid,c.getString(1)))break;
+                inFlight.add(mid);
+            }
         }
-        io.execute(()->{
-            try{
-                byte[] response=relay.post(relay.frame());
-                later(()->{
-                    retries=0;
-                    try{
-                        if(response!=null&&relay.accept(response,a::receive)){
-                            lastPeer=SystemClock.elapsedRealtime();
-                            if(!live){live=true;a.connected();}
-                        }
-                    }catch(Exception e){fail("中継データを検証できませんでした");return;}
-                    main.postDelayed(this::exchange,live?700:1250);
-                });
-            }catch(Relay.Denied e){if(discovery!=null){later(this::retryRelay);return;}later(()->fail("中継のURL・接続キーとサーバーの起動モードを確認してください"));}
-            catch(Exception e){later(()->{
-                if(discovery!=null){retryRelay();return;}
-                if(++retries>=5)fail("中継に接続できません。HTTPSのURLと回線を確認してください");
-                else main.postDelayed(this::exchange,1500);
-            });}
-        });
+    }
+    void retryDirect(){
+        if(closed||!live||mail)return;
+        inFlight.clear();flush();main.postDelayed(this::retryDirect,12000);
     }
     final java.util.concurrent.ExecutorService io=java.util.concurrent.Executors.newSingleThreadExecutor();
     PeerConnection pc;
@@ -114,17 +80,13 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
     Wire(MessengerApp a,String invite,boolean owner)throws Exception{
         this.a=a;this.owner=owner;
         id=room(verify(invite));
-        if(invite.startsWith("LAB42-")){
-            discovery=new Discovery(invite,id,owner);base="";key=null;return;
-        }
-        discovery=null;base=server(invite.split("#")[0]);
-        String suffix=invite.split("#")[1];
-        relay=suffix.length()==65?new Relay(base,id,suffix.substring(0,32),suffix.substring(33),owner):null;
+        mail=a.isRelay();
+        if(mail){base="";key=null;return;}
+        base=server(invite.split("#")[0]);
         key=new SecretKeySpec(hash("handshake-v1:"+invite),"AES");
     }
     void start(){
-        if(discovery!=null){resolve();return;}
-        if(relay!=null){a.state("暗号化中継 · 相手を待っています");exchange();return;}
+        if(mail){a.state("中継に接続中…");a.delivery.enable();return;}
         if(factory==null){
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(a.ctx).createInitializationOptions());
             factory=PeerConnectionFactory.builder().createPeerConnectionFactory();
@@ -278,7 +240,7 @@ final class Wire implements PeerConnection.Observer,DataChannel.Observer {
         later(()->a.receive(new String(bytes,UTF_8)));
     }
     boolean send(String json){
-        if(relay!=null)return live&&!closed&&relay.offer(json);
+        if(mail)return false;
         if(!live||closed||dc==null||dc.bufferedAmount()>524288)return false;
         return dc.send(new DataChannel.Buffer(ByteBuffer.wrap(json.getBytes(UTF_8)),false));
     }

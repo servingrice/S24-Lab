@@ -3,6 +3,7 @@
 import argparse, base64, http.server, re, socket, ssl, struct, threading, time
 import secrets, hmac, os, subprocess, shutil
 import hashlib, urllib.request
+import sqlite3, contextlib
 from pathlib import Path
 
 def identity(port,home=None):
@@ -49,6 +50,59 @@ lock = threading.Lock()
 slots = {}
 frames = {}
 rates = {}
+KEEP=7*86400
+
+class MailStore:
+    """Only sealed payloads and opaque identifiers are written to disk."""
+    def __init__(self,path):
+        self.path=path
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+              CREATE TABLE IF NOT EXISTS mail(
+                seq INTEGER PRIMARY KEY, room TEXT, origin TEXT, mid TEXT,
+                kind TEXT, data TEXT, expires INTEGER, UNIQUE(room,origin,mid));
+              CREATE INDEX IF NOT EXISTS expiry ON mail(expires);
+              CREATE INDEX IF NOT EXISTS delivery ON mail(room,origin,kind,seq);
+            """)
+        self.cleanup()
+    def cleanup(self):
+        with contextlib.closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("DELETE FROM mail WHERE expires<=?",(int(time.time()),))
+    def sync(self,room,side,body):
+        other="b" if side=="a" else "a"
+        lines=body.decode("ascii").splitlines()
+        if len(lines)>32:raise ValueError()
+        now=int(time.time())
+        items=[]
+        for line in lines:
+            match=re.fullmatch(r"([MADN]) ([0-9a-f-]{36}) ([A-Za-z0-9_=-]{1,18000})",line)
+            if not match:raise ValueError()
+            kind,mid,data=match.groups()
+            if kind!="D" and len(data)<40:raise ValueError()
+            if kind!="M" and len(data)>512:raise ValueError()
+            items.append((kind,mid,data))
+        with contextlib.closing(sqlite3.connect(self.path,timeout=3)) as db,db:
+            if items:db.execute("BEGIN IMMEDIATE")
+            for kind,mid,data in items:
+                if kind=="D":
+                    db.execute("DELETE FROM mail WHERE room=? AND origin=? AND mid=? AND kind='A'",(room,side,mid))
+                elif kind=="A":
+                    db.execute("UPDATE mail SET kind='A',data=?,expires=? WHERE room=? AND origin=? AND mid=? AND kind='M'",
+                               (data,now+KEEP,room,other,mid))
+                elif kind=="N":
+                    db.execute("INSERT OR REPLACE INTO mail(room,origin,mid,kind,data,expires) VALUES(?,?,?,?,?,?)",
+                               (room,side,mid,kind,data,now+KEEP))
+                else:
+                    db.execute("INSERT OR IGNORE INTO mail(room,origin,mid,kind,data,expires) VALUES(?,?,?,?,?,?)",
+                               (room,side,mid,kind,data,now+KEEP))
+            if any(k in ("M","N") for k,_,_ in items) and (db.execute("SELECT count(*) FROM mail").fetchone()[0]>12000 or
+                         db.execute("SELECT count(*) FROM mail WHERE room=? AND kind='M'",(room,)).fetchone()[0]>1000):
+                raise OverflowError()
+            result=[]
+            for kind,origin,cap in (("N",other,1),("A",side,8),("M",other,8)):
+                for mid,data in db.execute("SELECT mid,data FROM mail WHERE room=? AND origin=? AND kind=? AND expires>? ORDER BY seq LIMIT ?",(room,origin,kind,now,cap)):
+                    result.append(kind+" "+mid+" "+data)
+        return ("OK\n"+"\n".join(result)).encode()
 def allowed(ip, kind, cap):
     now = time.monotonic()
     with lock:
@@ -105,7 +159,7 @@ class Rendezvous(http.server.BaseHTTPRequestHandler):
                 code=200 if data else 204
         self.send(code,data)
     def do_POST(self):
-        if not self.server.access or not re.fullmatch(r"/v2/[a-f0-9]{64}/[ab]",self.path):
+        if not self.server.access or not re.fullmatch(r"/v[23]/[a-f0-9]{64}/[ab]",self.path):
             return self.send(404)
         if not allowed(self.client_address[0],"relay",600):return self.send(429)
         if not hmac.compare_digest(self.headers.get("Authorization","").encode("utf8"),
@@ -113,6 +167,16 @@ class Rendezvous(http.server.BaseHTTPRequestHandler):
             return self.send(403)
         try:length=int(self.headers.get("Content-Length","-1"))
         except ValueError:return self.send(400)
+        if self.path.startswith("/v3/"):
+            if self.server.store is None:return self.send(404)
+            if not 0<=length<=160000:return self.send(413)
+            data=self.rfile.read(length)
+            if len(data)!=length:return self.send(400)
+            try:result=self.server.store.sync(self.path.split("/")[2],self.path[-1],data)
+            except ValueError:return self.send(400)
+            except OverflowError:return self.send(507)
+            except sqlite3.Error:return self.send(503)
+            return self.send(200,result)
         if not 28<=length<=24832:return self.send(413)
         data=self.rfile.read(length)
         if len(data)!=length:return self.send(400)
@@ -131,6 +195,8 @@ class Rendezvous(http.server.BaseHTTPRequestHandler):
 
 class Server(http.server.ThreadingHTTPServer):
     access=None
+    store=None
+    last_cleanup=0
     request_queue_size=32
     max_threads=threading.BoundedSemaphore(48)
     def process_request(self,request,client):
@@ -139,7 +205,12 @@ class Server(http.server.ThreadingHTTPServer):
     def process_request_thread(self,*args):
         try:super().process_request_thread(*args)
         finally:self.max_threads.release()
-    def service_actions(self):clean()
+    def service_actions(self):
+        clean()
+        if self.store and time.monotonic()-self.last_cleanup>=60:
+            self.last_cleanup=time.monotonic()
+            try:self.store.cleanup()
+            except sqlite3.Error:pass
     def handle_error(self,*args):pass
 
 # IPv4 Binding response only, RFC 8489. No TURN allocation or media relay.
@@ -205,6 +276,9 @@ if __name__=="__main__":
         ctx.load_cert_chain(args.cert,args.key)
         httpd.socket=ctx.wrap_socket(httpd.socket,server_side=True)
     if args.internet:
+        directory=Path.home()/".local-lab"
+        directory.mkdir(mode=0o700,exist_ok=True)
+        httpd.store=MailStore(directory/("inbox-%d.db"%args.port))
         httpd.access=secrets.token_urlsafe(24) if seed else (os.environ.get("LAB_ACCESS") or secrets.token_urlsafe(24))
         if not re.fullmatch(r"[A-Za-z0-9_-]{32}",httpd.access):p.error("Invalid LAB_ACCESS")
         child=None

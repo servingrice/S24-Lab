@@ -67,7 +67,10 @@ final class Relay {
     }
     static class Denied extends IOException {}
     byte[] post(byte[] data)throws IOException{
-        HttpURLConnection u=(HttpURLConnection)endpoint.openConnection();
+        return request(endpoint,data,MAX+256);
+    }
+    byte[] request(URL url,byte[] data,int limit)throws IOException{
+        HttpURLConnection u=(HttpURLConnection)url.openConnection();
         u.setConnectTimeout(5000);u.setReadTimeout(6000);u.setUseCaches(false);u.setInstanceFollowRedirects(false);
         u.setRequestMethod("POST");u.setDoOutput(true);
         u.setRequestProperty("Content-Type","application/octet-stream");
@@ -78,11 +81,11 @@ final class Relay {
             int status=u.getResponseCode();
             if(status==401||status==403||status==404||status==405||status==501)throw new Denied();
             if(status==204)return null;
-            if(status!=200)throw new IOException();
+            if(status!=200)throw new IOException("HTTP "+status);
             try(InputStream in=u.getInputStream()){
                 byte[] buf=new byte[4096];int n;ByteArrayOutputStream result=new ByteArrayOutputStream();
                 while((n=in.read(buf))!=-1){
-                    if(result.size()+n>MAX+256)throw new IOException();
+                    if(result.size()+n>limit)throw new IOException();
                     result.write(buf,0,n);
                 }
                 return result.toByteArray();

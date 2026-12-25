@@ -12,7 +12,7 @@ Copy-Item nativeX/libprobe.so dual/lib/x86_64/
 Copy-Item rtc/jni/arm64-v8a/*.so dual/lib/arm64-v8a/
 Copy-Item rtc/jni/x86_64/*.so dual/lib/x86_64/
 Copy-Item llama/LICENSE assets/llama-license.txt
-javac -encoding UTF-8 -source 11 -target 11 -classpath "$jar;rtc/classes.jar" -d classes4 Main.java Lab.java InferService.java PeerService.java MessengerApp.java Wire.java Talk.java Persona.java Mirror.java Relay.java Discovery.java
+javac -encoding UTF-8 -source 11 -target 11 -classpath "$jar;rtc/classes.jar" -d classes4 Main.java Lab.java InferService.java PeerService.java MessengerApp.java Wire.java Talk.java Persona.java Mirror.java Relay.java Discovery.java Mailbox.java Delivery.java MailJob.java
 Assert-ProbeExit
 jar cf app.jar -C classes4 .
 Assert-ProbeExit
@@ -30,11 +30,11 @@ if(!(Test-Path test.jks)){
 keytool -genkeypair -alias probe -keystore test.jks -storepass android -keypass android -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=S24 Local Test'
 Assert-ProbeExit
 }
-& "$bt\apksigner.bat" sign --ks test.jks --ks-pass pass:android --out Local-Lab-v4.2.apk aligned.apk
+& "$bt\apksigner.bat" sign --ks test.jks --ks-pass pass:android --out Local-Lab-v4.3.apk aligned.apk
 Assert-ProbeExit
-& "$bt\apksigner.bat" verify --verbose Local-Lab-v4.2.apk
+& "$bt\apksigner.bat" verify --verbose Local-Lab-v4.3.apk
 Assert-ProbeExit
-& "$bt\aapt2.exe" dump badging Local-Lab-v4.2.apk | Select-String 'package:|native-code|launchable-activity|permission'
+& "$bt\aapt2.exe" dump badging Local-Lab-v4.3.apk | Select-String 'package:|native-code|launchable-activity|permission'
 
 
 

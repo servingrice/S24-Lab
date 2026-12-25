@@ -22,7 +22,7 @@ final class MessengerApp {
     boolean owner;
     int rev;
     Runnable update;
-    Wire wire; final Mirror mirror;
+    Wire wire; final Mirror mirror; final Delivery delivery;
     String visible="",aiVisible="";
     MessengerApp(Context c){
         ctx=c;nm=c.getSystemService(NotificationManager.class);
@@ -32,7 +32,7 @@ final class MessengerApp {
         db=c.openOrCreateDatabase("talks.db",Context.MODE_PRIVATE,null);
         db.execSQL("CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, code TEXT, owner INTEGER, name TEXT, stamp INTEGER, unread INTEGER DEFAULT 0)");
         db.execSQL("CREATE TABLE IF NOT EXISTS msgs (room TEXT, mid TEXT, mine INTEGER, body TEXT, stamp INTEGER, delivered INTEGER, PRIMARY KEY(room,mid,mine))");
-        db.execSQL("CREATE INDEX IF NOT EXISTS byroom ON msgs(room,stamp)");mirror=new Mirror(this);
+        db.execSQL("CREATE INDEX IF NOT EXISTS byroom ON msgs(room,stamp)");mirror=new Mirror(this);delivery=new Delivery(this);
     }
     void publish(){if(update!=null)update.run();}
     void state(String s){status=s;publish();}
@@ -52,7 +52,7 @@ final class MessengerApp {
         try(Cursor c=db.rawQuery("SELECT id FROM rooms WHERE code=? AND id<>?",new String[]{next,id})){
             if(c.moveToFirst())throw new IllegalArgumentException();
         }
-        disconnect("中継先を更新しました");
+        delivery.pause();disconnect("中継先を更新しました");
         db.execSQL("UPDATE rooms SET code=? WHERE id=?",new Object[]{next,id});
         code=next;rev++;open(true);
     }
@@ -65,11 +65,14 @@ final class MessengerApp {
         }
     }
     void remove(){
+        delivery.pause();nm.cancel(id,52);
         disconnect("オフライン");
         db.execSQL("DELETE FROM msgs WHERE room=?",new Object[]{id});
+        db.delete("deposits","room=?",new String[]{id});
         db.execSQL("DELETE FROM rooms WHERE id=?",new Object[]{id});
         mirror.generation++;mirror.profile=null;mirror.erase();id=peer=code="";rev++;nm.cancel(52);
     }
+    void pause(){delivery.pause();disconnect("自動配信を停止しました");}
     void disconnect(String s){
         Wire old=wire;wire=null;
         if(old!=null){old.close();ctx.stopService(new Intent(ctx,PeerService.class));}
@@ -94,21 +97,28 @@ final class MessengerApp {
     }
     void connected(){
         transmit("name","",name());
-        state(wire.relay!=null?"暗号化中継 · 接続中":"P2P 接続中");
+        state("P2P 接続中");wire.retryDirect();
     }
     boolean send(String text){
-        if(!live()||text.trim().isEmpty()||text.length()>2000)return false;
+        if(id.isEmpty()||text.trim().isEmpty()||text.length()>2000)return false;
         String mid=UUID.randomUUID().toString();
-        if(!transmit("msg",mid,text))return false;
-        save(mid,text,true);publish();return true;
+        if(!save(mid,text,true))return false;
+        if(wire==null)open(true);
+        if(isRelay()){delivery.kick();delivery.schedule(true);}
+        else if(wire!=null)wire.flush();
+        publish();return true;
     }
     boolean save(String mid,String body,boolean mine){
+        if(!store(id,mid,body,mine))return false;
+        if(!mine)mirror.learn();rev++;return true;
+    }
+    boolean store(String id,String mid,String body,boolean mine){
         ContentValues c=new ContentValues();long time=System.currentTimeMillis();
-        c.put("room",id);c.put("mid",mid);c.put("body",body);c.put("mine",mine?1:0);c.put("stamp",time);c.put("delivered",mine?0:1);
+        c.put("room",id);c.put("mid",mid);c.put("body",body);c.put("mine",mine?1:0);c.put("stamp",time);c.put("delivered",mine?2:1);
         long row=db.insertWithOnConflict("msgs",null,c,SQLiteDatabase.CONFLICT_IGNORE);
         if(row<0)return false;
         db.execSQL("UPDATE rooms SET stamp=?, unread=unread+? WHERE id=?",new Object[]{time,(!mine&&!visible.equals(id))?1:0,id});
-        if(!mine)mirror.learn();rev++;return true;
+        return true;
     }
     void receive(String json){
         if(!live())return;
@@ -122,7 +132,7 @@ final class MessengerApp {
             }
             if(!mid.matches("[0-9a-f-]{36}"))return;
             if(type.equals("ack")){
-                db.execSQL("UPDATE msgs SET delivered=1 WHERE room=? AND mid=? AND mine=1",new Object[]{id,mid});rev++;publish();
+                db.execSQL("UPDATE msgs SET delivered=1 WHERE room=? AND mid=? AND mine=1",new Object[]{id,mid});wire.inFlight.remove(mid);wire.flush();rev++;publish();
             }else if(type.equals("msg")&&value.length()<=2000&&!value.trim().isEmpty()){
                 boolean fresh=save(mid,value,false);transmit("ack",mid,"");
                 if(!fresh)return;
@@ -134,7 +144,10 @@ final class MessengerApp {
         }catch(JSONException|SecurityException ignored){}
     }
     Notification.Builder notice(String channel,String title,String text){
-        PendingIntent pi=PendingIntent.getActivity(ctx,51,new Intent(ctx,Talk.class).putExtra("open",id)
+        return notice(channel,title,text,id);
+    }
+    Notification.Builder notice(String channel,String title,String text,String room){
+        PendingIntent pi=PendingIntent.getActivity(ctx,51,new Intent(ctx,Talk.class).setData(android.net.Uri.parse("lab://open/"+room)).putExtra("open",room)
            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(ctx,channel).setSmallIcon(ctx.getResources().getIdentifier("ic_stat","drawable",ctx.getPackageName()))
            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentTitle(title).setContentText(text).setContentIntent(pi);

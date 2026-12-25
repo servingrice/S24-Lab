@@ -65,16 +65,16 @@ public class Talk extends Activity {
         String key=b==null?getIntent().getStringExtra("open"):b.getString("room");
         String target=b==null?getIntent().getStringExtra("mirror"):b.getString("mirror");
         if(target!=null){list();showAI(target);}
-        else if(key!=null&&key.equals(a.id)&&!key.isEmpty())conversation(false);else list();
+        else if(key!=null&&!key.isEmpty()){list();open(key);}else list();
     }
     protected void onNewIntent(Intent i){
         super.onNewIntent(i);
         if(i.hasExtra("mirror"))showAI(i.getStringExtra("mirror"));
-        else if(!a.id.isEmpty()&&a.id.equals(i.getStringExtra("open")))conversation(false);
+        else if(i.hasExtra("open"))open(i.getStringExtra("open"));
     }
     protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);if(room)b.putString(ai?"mirror":"room",a.id);}
     public void onBackPressed(){if(room)list();else super.onBackPressed();}
-    public void onStart(){super.onStart();visible=true;a.update=observer;refresh();}
+    public void onStart(){super.onStart();visible=true;a.update=observer;refresh();if(!ai)a.delivery.all(()->{});}
     public void onStop(){visible=false;if(a.update==observer){a.update=null;a.visible=a.aiVisible="";}super.onStop();}
     void list(){
         stash();room=false;ai=false;a.visible=a.aiVisible="";root.removeAllViews();
@@ -103,7 +103,7 @@ public class Talk extends Activity {
                 button(line,"AI",false,v->showAI(key)).setBackground(bg(pale,14));line.setOnClickListener(v->open(key));label(items,"",2,ink);
             }
         }
-        label(items,"同時に接続できるのは1人です。相手がオフラインの間は送信できません。",13,muted);
+        label(items,"暗号化中継は相手が不在でも7日間保管。P2Pは次回の直接接続時に送信します。",13,muted);
     }
     void setup(boolean host){
         LinearLayout form=col();pad(form,21,12);label(form,"自分の表示名",14,muted);
@@ -128,7 +128,7 @@ public class Talk extends Activity {
         });
     }
     void open(String key){
-        Runnable go=()->{a.select(key);conversation(false);if(a.wire==null)a.open(true);};
+        Runnable go=()->{a.select(key);if(!a.id.equals(key)){list();return;}conversation(false);if(a.wire==null)a.open(true);};
         if(a.wire!=null&&!a.id.equals(key))new AlertDialog.Builder(this).setMessage("現在の相手と切断して切り替えますか？")
             .setPositiveButton("切り替え",(d,i)->go.run()).setNegativeButton("戻る",null).show();
         else go.run();
@@ -161,7 +161,7 @@ public class Talk extends Activity {
             if(options[i].equals("中継先の自動検索")){migrate();return;}
             if(a.owner&&i==0){new AlertDialog.Builder(this).setTitle("招待コード").setMessage(a.code)
                 .setPositiveButton("コピー",(b,k)->copyInvite()).setNegativeButton("閉じる",null).show();return;}
-            new AlertDialog.Builder(this).setTitle("このトークを削除しますか？").setMessage("この端末の本人・AI両方の履歴と招待コードが消えます。相手の履歴は残ります。")
+            new AlertDialog.Builder(this).setTitle("このトークを削除しますか？").setMessage("この端末の履歴・送信待ち・招待が消えます。中継に預けたメッセージは削除後も届く場合があります。")
                 .setPositiveButton("削除",(b,k)->{if(running()){note("先にAIの生成を停止してください");return;}
                     stash();drafts.remove(a.id+"true");drafts.remove(a.id+"false");a.remove();list();}).setNegativeButton("戻る",null).show();
         }).show();
@@ -191,7 +191,7 @@ public class Talk extends Activity {
             link.setBackground(bg(pale,12));link.setTextColor(purple);
             label(root,"AIの推測です。本人には送信されません。",13,purple);
         }else{
-        link=button(bar,"",false,v->{if(a.wire!=null)a.disconnect("切断しました");else a.open(true);});
+        link=button(bar,"",false,v->{if(a.wire!=null)a.pause();else a.open(true);});
         if(a.owner){
             LinearLayout r=row(root);TextView tip=label(r,"招待は1人だけに共有",12,muted);weight(tip);
             button(r,"招待をコピー",false,v->copyInvite());
@@ -222,10 +222,10 @@ public class Talk extends Activity {
         if(ai){if(visible)a.aiVisible=a.id;refreshAI();return;}
         if(visible){
             a.visible=a.id;
-            a.db.execSQL("UPDATE rooms SET unread=0 WHERE id=?",new Object[]{a.id});a.nm.cancel(52);
+            a.db.execSQL("UPDATE rooms SET unread=0 WHERE id=?",new Object[]{a.id});a.nm.cancel(52);a.nm.cancel(a.id,52);
         }
         who.setText(a.peer);detail.setText(a.status);link.setText(a.wire==null?"再接続":"切断");
-        send.setEnabled(a.live());send.setAlpha(a.live()?1f:.38f);
+        send.setEnabled(!a.id.isEmpty());
         if(revision==a.rev)return;
         revision=a.rev;
         ArrayList<String[]> data=new ArrayList<>();
@@ -274,7 +274,7 @@ public class Talk extends Activity {
                 block.setPadding(dp(me?46:3),dp(6),dp(me?3:46),0);
                 TextView text=label(block,m[1],16,me?white:ink);
                 text.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));text.setBackground(bg(simulated?(me?purple:pale):(me?teal:white),17));text.setTextIsSelectable(true);pad(text,14,10);
-                TextView caption=label(block,m[2]+(!simulated&&me?(m[3].equals("1")?"  ·  配信済み":"  ·  配信未確認"):""),11,muted);caption.setGravity(me?Gravity.END:Gravity.START);return block;
+                TextView caption=label(block,m[2]+(!simulated&&me?(m[3].equals("1")?"  ·  配信済み":m[3].equals("2")?"  ·  送信待ち":m[3].equals("3")?"  ·  サーバー保管中":m[3].equals("4")?"  ·  配信確認期限切れ":"  ·  配信未確認"):""),11,muted);caption.setGravity(me?Gravity.END:Gravity.START);return block;
             }
         });
         feed.setSelection(data.size()-1);
