@@ -146,7 +146,9 @@ python ~/signal_server.py
 
 ## 開発用
 
-Windows の PowerShell 7 と Android Studio の JBR、Android SDK 36、Build Tools 36.0.0、NDK 28.2.13676358、CMake 3.22.1、Git を使用。必要なら各ps1のパスを合わせ、展開先で順に実行します。
+[AGENTS.md](AGENTS.md) に開発経緯、機能別の変更箇所、検証手順をまとめています。
+
+Windows 10 / 11 の初期設定は [開発ガイド](DEVELOPMENT.md) を参照してください。通常は PowerShell 7 で ./dev.ps1 -InstallSdk を実行します。以下は個別のビルド・テスト手順です。p2p.ps1 は -Development を省略すると配布版と同じパッケージ名を使います。
 
 ```powershell
 ./prepareRtc.ps1
