@@ -38,10 +38,22 @@ final class LineHistory {
                 charset=Charset.forName("Shift_JIS");
         }
         LineHistory file=new LineHistory();
-        try(BufferedReader reader=new BufferedReader(new InputStreamReader(in,charset.newDecoder()))){
+        // Reject long binary records before readLine can allocate the whole attachment.
+        Reader checked=new FilterReader(new InputStreamReader(in,charset.newDecoder())){
+            int lineLength;
+            @Override public int read(char[] buffer,int offset,int length)throws IOException{
+                int count=super.read(buffer,offset,length);
+                for(int i=offset;i<offset+count;i++){
+                    char ch=buffer[i];
+                    if(ch=='\n'||ch=='\r')lineLength=0;
+                    else if(ch==0||++lineLength>65536)throw new IOException("テキスト形式の履歴を選んでください。");
+                }
+                return count;
+            }
+        };
+        try(BufferedReader reader=new BufferedReader(checked)){
             String s;LocalDate day=null;boolean quoted=false;
             while((s=reader.readLine())!=null){
-                if(s.length()>65536||s.indexOf('\0')>=0)throw new IOException("テキスト形式の履歴を選んでください。");
                 if(s.startsWith("\uFEFF"))s=s.substring(1);
                 if(quoted){
                     if(file.body.length()<4000)file.body.append('\n').append(s);

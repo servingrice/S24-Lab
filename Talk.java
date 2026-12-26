@@ -12,8 +12,7 @@ import android.widget.*;
 import java.util.*;
 import java.text.SimpleDateFormat;
 
-public class Talk extends Activity {
-    final int ink=0xff112b39,teal=0xff006e62,muted=0xff496277,white=0xffffffff,light=0xffdef2ec;
+public class Talk extends LabScreen {
     MessengerApp a;
     LinearLayout root;
     TextView who,detail,autoInfo;
@@ -27,7 +26,6 @@ public class Talk extends Activity {
         super.onActivityResult(request,result,data);
         if(request==LineImport.PICK&&result==RESULT_OK&&data!=null)importer.read(data.getData());
     }
-    final int purple=0xff6241aa,pale=0xffefeaff;
     final Map<String,String> drafts=new HashMap<>();
     String draftKey;
     void stash(){
@@ -43,26 +41,9 @@ public class Talk extends Activity {
     }
     int revision=-1;
     final Runnable observer=this::refresh;
-    int dp(int x){return Math.round(getResources().getDisplayMetrics().density*x);}
-    GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
-    LinearLayout col(){LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);return c;}
-    LinearLayout row(LinearLayout parent){LinearLayout r=new LinearLayout(this);r.setGravity(Gravity.CENTER_VERTICAL);parent.addView(r,-1,-2);return r;}
-    void weight(View v){v.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));}
-    void pad(View v,int x,int y){v.setPadding(dp(x),dp(y),dp(x),dp(y));}
-    TextView label(LinearLayout p,String t,int size,int color){
-        TextView v=new TextView(this);v.setTextSize(size);v.setTextColor(color);v.setText(t);pad(v,0,4);p.addView(v);return v;
+    @Override void imported(String key){
+        if(visible&&!room)showAI(key);else a.publish();
     }
-    void strong(TextView t){t.setTypeface(Typeface.DEFAULT_BOLD);}
-    Button button(LinearLayout p,String t,boolean active,View.OnClickListener fn){
-        Button b=new Button(this);b.setMinWidth(0);b.setMinimumWidth(0);b.setAllCaps(false);
-        b.setText(t);b.setTextColor(active?white:teal);b.setBackground(bg(active?teal:light,14));b.setTextSize(14);
-        pad(b,12,0);b.setOnClickListener(fn);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(46));lp.setMargins(dp(3),dp(5),dp(3),dp(5));p.addView(b,lp);return b;
-    }
-    EditText field(LinearLayout p,String hint,String value,int cap){
-        EditText e=new EditText(this);e.setTextSize(16);e.setTextColor(ink);e.setHintTextColor(muted);e.setBackground(bg(0xfff1f5f7,12));
-        pad(e,10,12);e.setHint(hint);e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(cap)});e.setText(value);e.setSaveEnabled(false);p.addView(e,-1,-2);return e;
-    }
-    void note(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     public void onCreate(Bundle b){
         super.onCreate(b);lab=(Lab)getApplication();a=MessengerApp.get(this);importer=new LineImport(this);
         root=col();root.setBackgroundColor(0xfff3f7f9);pad(root,13,7);setContentView(root);
@@ -85,7 +66,9 @@ public class Talk extends Activity {
         stash();room=false;ai=false;a.visible=a.aiVisible="";root.removeAllViews();
         LinearLayout head=row(root);
         TextView h=label(head,"トーク",24,ink);strong(h);weight(h);
-        button(head,"AI に戻る",false,v->finish());
+        button(head,"ホーム",false,v->{
+            startActivity(new Intent(this,Main.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));finish();
+        });
         ScrollView s=new ScrollView(this);root.addView(s,new LinearLayout.LayoutParams(-1,0,1));LinearLayout items=col();s.addView(items);
         LinearLayout card=col();items.addView(card,-1,-2);pad(card,16,14);card.setBackground(bg(ink,18));
         strong(label(card,"1 対 1  /  P2P・暗号化中継",14,0xff8ae5d2));
@@ -96,7 +79,7 @@ public class Talk extends Activity {
         LinearLayout lineCard=col();items.addView(lineCard,-1,-2);pad(lineCard,13,9);lineCard.setBackground(bg(pale,16));
         LinearLayout importRow=row(lineCard);
         Button load=button(importRow,"LINEのトーク履歴を読み込む",true,v->importer.choose());weight(load);load.setBackground(bg(purple,14));
-        label(lineCard,".txt から端末内AIを作成  ·  本人への送信なし",13,purple);
+        label(lineCard,"LINEの「トーク履歴を送信」から S24 Local Lab に直接共有できます。",13,purple);
         label(items,"",5,ink);strong(label(items,"最近のトーク",15,muted));
         try(Cursor q=a.db.rawQuery("SELECT id,name,owner,unread,(SELECT body FROM msgs WHERE room=rooms.id ORDER BY stamp DESC,rowid DESC LIMIT 1) FROM rooms ORDER BY stamp DESC",null)){
             if(q.getCount()==0)label(items,"まだトークがありません。招待コードは相手1人だけに渡してください。",15,muted);

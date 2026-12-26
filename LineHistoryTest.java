@@ -28,6 +28,12 @@ public class LineHistoryTest {
         LineHistory alt=parse("\uFEFF2026年12月1日（火）\n9:12 A テスト\n09:12:20 B 了解\n2026/12/02 10:00\tA\t次\n",StandardCharsets.UTF_8);
         assert alt.rows.size()==3;
         assert parse("2026/02/30\n00:01 A invalid",StandardCharsets.UTF_8).rows.isEmpty();
+        assert parse("",StandardCharsets.UTF_8).rows.isEmpty();
+        assert parse("普通のテキスト",StandardCharsets.UTF_8).rows.isEmpty();
+        for(String invalid:new String[]{"a".repeat(65537),"binary\u0000data"}){
+            try{parse(invalid,StandardCharsets.UTF_8);throw new AssertionError("invalid attachment");}
+            catch(IOException expected){}
+        }
         StringBuilder big=new StringBuilder("2026/12/01(火)\n");
         for(int i=0;i<22000;i++)big.append("10:10\t").append(i%2==0?"A":"B").append('\t').append(i).append('\n');
         LineHistory f=parse(big.toString(),StandardCharsets.UTF_8);

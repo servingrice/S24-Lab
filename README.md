@@ -1,8 +1,17 @@
-# Local Lab 4.7
+# Local Lab 4.8
 
 Android 11 以降の arm64-v8a・x86_64 向け検証用APKです。AIモデルを登録しなくてもトークを利用できます。1対1のテキスト専用で、1通2,000文字まで、画面で開ける相手は1人です。登録済みの中継トークは裏でも同期します。
 
-## v4.7 LINEのテキスト履歴でAIと話す
+## v4.8 LINEから直接共有する
+
+1. LINEのトークを開き、右上のメニュー →「設定」→「トーク履歴を送信」を選びます。[LINE公式ヘルプ](https://help.line.me/line/smartphone?contentId=20007388&lang=ja)
+2. Androidの共有先で「S24 Local Lab」を選択します。表示されない場合はアプリの列を横にスクロールするか「その他」を開きます。
+3. 期間と件数を確認し、「自分」と「AIにする相手」を選んで「読み込む」を押します。キャンセル時は新しい履歴を保存しません。同じ履歴・同じ配役なら既存のAIトークが開きます。
+4. 端末で最後に使ったモデルがあれば読み込みます。初めての場合は「戻る」→「ホーム」で対応GGUFを選び、「トーク」から取り込んだ相手を開いてください。
+
+相手の同意を得て、テキスト履歴を1件ずつ共有してください。履歴の解析とAIの生成は端末内で行います。LINEへの返信やTermuxへの転送は行いません。直接共有が使えない場合は以下の手順で .txt ファイルから取り込めます。
+
+## 保存したLINEのテキスト履歴でAIと話す
 
 1. LINEで対象のトークを開き、右上のメニューから「設定」→「トーク履歴を送信」を選び、テキストファイルを端末に保存します。[LINE公式ヘルプ](https://help.line.me/line/smartphone?contentId=20007388&lang=ja)
 2. Local Labのホームで対応GGUFモデルを読み込みます。「トーク」→「LINEのトーク履歴を読み込む」から .txt ファイルを選びます。モデルがなくても先に取り込みできます。
@@ -60,7 +69,7 @@ Android 11 以降の arm64-v8a・x86_64 向け検証用APKです。AIモデル�
 
 ## 中継を再起動しても同じトークを使う
 
-両方の端末を Local-Lab-v4.7.apk に更新します。サーバー端末の Download に新版 signal_server.py を保存し、Termuxで以下を実行します。以前のサーバーとは異なるポートを使えます。
+両方の端末を Local-Lab-v4.8.apk に更新します。サーバー端末の Download に新版 signal_server.py を保存し、Termuxで以下を実行します。以前のサーバーとは異なるポートを使えます。
 
 ```sh
 pkg update
@@ -83,7 +92,7 @@ python ~/local-lab/relay43.py --auto --port 8789
 
 ## 従来方式で別回線を利用する場合（--tunnel・自動検索なし）
 
-1. 両端に Local-Lab-v4.7.apk をインストールします。片方の端末に [Termux](https://github.com/termux/termux-app#installation) を用意し、新版 signal_server.py を内部ストレージの Download 直下に保存します。旧サーバーが同じポートを使用中なら先に Ctrl+C で終了します。
+1. 両端に Local-Lab-v4.8.apk をインストールします。片方の端末に [Termux](https://github.com/termux/termux-app#installation) を用意し、新版 signal_server.py を内部ストレージの Download 直下に保存します。旧サーバーが同じポートを使用中なら先に Ctrl+C で終了します。
 2. Termux で以下を実行します。ストレージの許可は初回のみ必要です。最後の行で外部から到達できる一時的な中継サービスが起動します。
 
 ```sh
@@ -109,7 +118,7 @@ python ~/signal_server.py --tunnel
 
 ## 同じWi-Fiで始める
 
-1. 2台とも Local-Lab-v4.7.apk をインストールします。旧版と同じ署名なので上書きできます。ホームでのAI会話はメモリ内だけのため、更新前に必要な内容を控えてください。
+1. 2台とも Local-Lab-v4.8.apk をインストールします。旧版と同じ署名なので上書きできます。ホームでのAI会話はメモリ内だけのため、更新前に必要な内容を控えてください。
 2. どちらか1台に Termux と signal_server.py を用意し、端末の内部ストレージの Download 直下にファイルを置きます。[Termux公式](https://github.com/termux/termux-app#installation)
 3. Termux で次のコマンドを1行ずつ実行します。ストレージへのアクセスを求められたら、ファイルをコピーするために許可します。Python 導入済みの場合は最初の2行を省略できます。
 

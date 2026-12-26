@@ -12,28 +12,33 @@ import java.util.*;
 
 final class LineImport {
     static final int PICK=470;
-    final Talk host;
+    final LabScreen host;
     final MessengerApp app;
     boolean busy;
-    LineImport(Talk t){host=t;app=t.a;}
+    LineImport(LabScreen t){host=t;app=MessengerApp.get(t);}
     void choose(){
         if(busy)return;
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         try{host.startActivityForResult(i,PICK);}
-        catch(ActivityNotFoundException e){host.note("ファイル選択アプリを利用できません");}
+        catch(ActivityNotFoundException e){host.note("ファイル選択アプリを利用できません");host.abandonImport();}
     }
     boolean alive(){return !host.isFinishing()&&!host.isDestroyed();}
     void error(String message){
         if(!alive())return;
         new AlertDialog.Builder(host).setTitle("履歴を読み込めません").setMessage(message)
-            .setNegativeButton("閉じる",null).setPositiveButton("選び直す",(d,i)->choose()).show();
+            .setOnCancelListener(d->host.abandonImport()).setNegativeButton("閉じる",(d,i)->host.abandonImport()).setPositiveButton("選び直す",(d,i)->choose()).show();
     }
     void read(Uri uri){
-        if(busy||uri==null||!"content".equals(uri.getScheme()))return;
+        if(uri==null||!"content".equals(uri.getScheme())){error("共有されたファイルを開けませんでした。");return;}
+        parse(uri,null);
+    }
+    void parse(Uri uri,String text){
+        if(busy)return;
         busy=true;host.note("LINEの履歴を端末内で解析しています");
         app.mirror.worker.execute(()->{
             LineHistory result=null;
-            try(InputStream stream=app.ctx.getContentResolver().openInputStream(uri)){
+            try(InputStream stream=text!=null?new ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)):
+                host.getContentResolver().openInputStream(uri)){
                 result=LineHistory.read(stream);
             }catch(Exception ignored){}
             LineHistory file=result;
@@ -69,7 +74,7 @@ final class LineImport {
         TextView details=host.label(form,"",14,host.ink);
         host.label(form,"選んだ2人の直近1,000通までを端末内に保存します。既読時刻と同じ分内の秒数は推定です。"+(names.size()>2?" グループでは他の人の発言を除くため、返信の対応は概算です。":""),13,host.muted);
         AlertDialog dlg=new AlertDialog.Builder(host).setTitle("LINE履歴からAIを作成").setView(scroll)
-            .setNegativeButton("キャンセル",null).setPositiveButton("読み込む",null).create();
+            .setOnCancelListener(d->host.abandonImport()).setNegativeButton("キャンセル",(d,i)->host.abandonImport()).setPositiveButton("読み込む",null).create();
         dlg.show();
         Button ok=dlg.getButton(-1);
         Runnable update=()->{
@@ -98,7 +103,7 @@ final class LineImport {
                     String key=save(app.db,file,self,other);
                     host.runOnUiThread(()->{
                         busy=false;if(!alive())return;
-                        if(host.visible&&!host.room)host.showAI(key);else app.publish();
+                        host.imported(key);
                     });
                 }catch(Exception e){host.runOnUiThread(()->{busy=false;error("保存できませんでした。履歴の内容と空き容量を確認してください。");});}
             });
